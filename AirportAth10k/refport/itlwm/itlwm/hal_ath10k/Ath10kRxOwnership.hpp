@@ -14,8 +14,17 @@ class RXBufferOwnership {
     static_assert(BufferCount > 0, "RX ownership pool must not be empty");
 
 public:
-    RXBufferOwnership() { resetFirmwarePosted(); }
+    RXBufferOwnership() { resetHostOwned(); }
 
+    // Before the HTT ring is configured, the host owns the entire pool.
+    void resetHostOwned() {
+        for (uint32_t i = 0; i < BufferCount; ++i)
+            firmwareOwned_[i] = false;
+        firmwareOwnedCount_ = 0;
+        hostOwnedCount_ = BufferCount;
+    }
+
+    // Call only after the firmware has accepted the RX ring configuration.
     void resetFirmwarePosted() {
         for (uint32_t i = 0; i < BufferCount; ++i)
             firmwareOwned_[i] = true;
