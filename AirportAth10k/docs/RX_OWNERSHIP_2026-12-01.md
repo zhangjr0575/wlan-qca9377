@@ -43,10 +43,13 @@ host.
 3. `serviceOneRxPaddr()` requires the ID to be host-owned, synchronizes the RX
    pool from the device, then checks the descriptor DONE bit. If DONE is not
    visible, the buffer remains host-owned and is not delivered or reposted.
-4. The opt-in recycle path appends the address, synchronizes the ring, updates
+4. After the complete PADDR list has been accepted, the pool is synchronized
+   once for the entire indication batch; individual buffers then share that
+   synchronized snapshot. A failed pool sync leaves the whole batch host-owned.
+5. The opt-in recycle path appends the address, synchronizes the ring, updates
    and synchronizes the index, and only then transfers ownership back to
    firmware. The PADDR path no longer advances the in-order RX read index.
-5. Added ioreg counters for firmware-owned buffers, host-owned buffers,
+6. Added ioreg counters for firmware-owned buffers, host-owned buffers,
    ownership errors, not-DONE indications, successful reposts, and repost
    failures.
 
