@@ -25,7 +25,7 @@ LD        := xcrun clang++
 ARCH      := -arch x86_64
 MINOS     := -mmacosx-version-min=11.0
 
-# 只构建 legacy（macOS 14 / 15.1）骨架。Sequoia/WCL 目标在 M2 末加入。
+# 本 Makefile 的 kext/v2 是历史骨架；正式 Sequoia/WCL 生产产物由 refport/itlwm 的 Xcode scheme 构建。
 IO80211_TARGET ?= __MAC_14_0
 
 WARNINGS := -Wall -Wextra -Wno-unused-parameter -Wno-gnu-zero-variadic-macro-arguments
@@ -137,7 +137,7 @@ TEST_SRC := \
 TEST_BIN := $(BUILD)/tests/ath10k-core-tests
 SUPP_TEST_BIN := $(BUILD)/tests/supplicant-selftest
 
-.PHONY: all kext probe bootprobe bootprobe-bmi bootprobe-upload bootprobe-otp bootprobe-firmware v2 tests check firmware check-refs check-io80211 help clean
+.PHONY: all kext probe bootprobe bootprobe-bmi bootprobe-upload bootprobe-otp bootprobe-firmware v2 production-sequoia check-production tests check firmware check-refs check-io80211 help clean
 
 all: kext probe bootprobe tests
 
@@ -150,6 +150,8 @@ help:
 	@echo "  make bootprobe-upload  额外上传 board 的诊断 kext（写入 target，仅 USB EFI）"
 	@echo "  make bootprobe-otp     额外上传 board + OTP 的诊断 kext（写入 target，仅 USB EFI）"
 	@echo "  make bootprobe-firmware  再上传 firmware 段的诊断 kext（写入 target，仅 USB EFI）"
+	@echo "  make production-sequoia 构建并检查正式 Sequoia/WCL AirportItlwm.kext"
+	@echo "  make check-production 仅构建并检查正式 Sequoia 生产产物"
 	@echo "  make tests      构建并运行宿主机单元测试"
 	@echo "  make firmware   校验固件/board 并生成 manifest + payload 头文件"
 	@echo "  make check-refs 校验 Ath10kMac/itlwm 未被修改"
@@ -188,11 +190,16 @@ bootprobe-firmware: check-sdk firmware $(BOOT_FW_BIN)
 	@echo "Built: $(BOOT_FW)"
 	@echo "WARNING: Ath10kBootProbeFirmware writes board/OTP/firmware to the target. USB EFI only."
 
+production-sequoia:
+	MAC_KERNEL_SDK_ROOT="$(abspath $(MKSDK))" BUILD_ROOT="$(BUILD)/sequoia" sh scripts/build-sequoia.sh
+
+check-production: production-sequoia
+
 tests: $(TEST_BIN) $(SUPP_TEST_BIN)
 	@echo "Run: $(TEST_BIN)"
 	@echo "Run: $(SUPP_TEST_BIN)"
 
-check: tests kext probe bootprobe v2
+check: tests kext probe bootprobe v2 check-production
 	$(TEST_BIN)
 	$(SUPP_TEST_BIN)
 	sh scripts/check-kernel-crypto.sh
