@@ -19,14 +19,14 @@
 真实开发目录：
 
 ```text
-/Users/zhangjr/Desktop/vibe-coding/wlan-qca9377-dsh/AirportAth10k
+/AirportAth10k
 ```
 
 只读参考项目：
 
 ```text
-/Users/zhangjr/Desktop/vibe-coding/wlan-qca9377-dsh/Ath10kMac
-/Users/zhangjr/Desktop/vibe-coding/wlan-qca9377-dsh/itlwm
+/Ath10kMac
+/itlwm
 ```
 
 规则：
