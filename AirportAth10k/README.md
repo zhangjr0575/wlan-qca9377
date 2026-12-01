@@ -150,3 +150,4 @@ sudo sh scripts/deploy-efi.sh --disk diskXsY build/Ath10kProbe.kext \
 | [2026-11-27 真机记录](docs/bringup/2026-11-27-host.md) | 目标机只读确认：PCI/BAR0/现有驱动冲突 |
 | [OpenCore 部署](docs/install-opencore.md) | USB EFI、Kernel -> Add、一键部署脚本与回滚 |
 | [Sequoia 生产构建](docs/PRODUCTION_BUILD.md) | 正式 Xcode scheme、SDK 路径、产物校验与构建边界 |
+| [HTT RX ownership](docs/RX_OWNERSHIP_2026-12-01.md) | 显式 PADDR buffer ownership、DONE/回收安全边界与未完成事项 |
