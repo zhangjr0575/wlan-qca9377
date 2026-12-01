@@ -50,8 +50,8 @@ host.
    and synchronizes the index, and only then transfers ownership back to
    firmware. The PADDR path no longer advances the in-order RX read index.
 6. Added ioreg counters for firmware-owned buffers, host-owned buffers,
-   ownership errors, not-DONE indications, successful reposts, and repost
-   failures.
+   ownership errors, not-DONE indications, PADDR pool-sync failures, successful
+   reposts, and repost failures.
 
 ## Tests and validation
 
