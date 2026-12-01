@@ -5,6 +5,11 @@
 void testRxOwnership() {
     Ath10k::RXBufferOwnership<8> owners;
     CHECK_EQ(owners.bufferCount(), 8u);
+    CHECK_EQ(owners.firmwareOwnedCount(), 0u);
+    CHECK_EQ(owners.hostOwnedCount(), 8u);
+
+    // A successful RX_RING_CFG posts the full pool to firmware.
+    owners.resetFirmwarePosted();
     CHECK_EQ(owners.firmwareOwnedCount(), 8u);
     CHECK_EQ(owners.hostOwnedCount(), 0u);
 
