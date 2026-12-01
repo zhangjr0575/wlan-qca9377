@@ -46,19 +46,24 @@ host.
 4. After the complete PADDR list has been accepted, the pool is synchronized
    once for the entire indication batch; individual buffers then share that
    synchronized snapshot. A failed pool sync leaves the whole batch host-owned.
-5. The opt-in recycle path appends the address, synchronizes the ring, updates
+5. Buffers that are not DONE yet, or whose batch pool sync failed, enter a
+   fixed-capacity FIFO retry queue. The queue deduplicates IDs and is retried
+   from subsequent WMI pump passes under the same serialized pump owner. A ring
+   reset clears pending IDs only when the new RX_RING_CFG has been accepted.
+6. The opt-in recycle path appends the address, synchronizes the ring, updates
    and synchronizes the index, and only then transfers ownership back to
    firmware. The PADDR path no longer advances the in-order RX read index.
-6. Added ioreg counters for firmware-owned buffers, host-owned buffers,
-   ownership errors, not-DONE indications, PADDR pool-sync failures, successful
-   reposts, and repost failures.
+7. Added ioreg counters for firmware-owned buffers, host-owned buffers,
+   ownership errors, not-DONE indications, PADDR pool-sync failures, pending
+   depth/high-water/retries/drops, successful reposts, and repost failures.
 
 ## Tests and validation
 
 - Added `tests/test_rx_ownership.cpp` to the repository's host test target.
   Coverage includes initial ownership, full-ring posting, batch transfer,
   duplicate/stale/out-of-range rejection without partial mutation, repost
-  validation, and ring reset.
+  validation, ring reset, and the pending queue's FIFO/wrap/duplicate/capacity
+  behavior.
 - Independently compiled and ran a standalone C++17 state-transition harness
   with Clang, `-Wall -Wextra -Werror`, AddressSanitizer, and
   UndefinedBehaviorSanitizer. The assertions passed.
@@ -70,11 +75,12 @@ host.
 
 - `ath10k_rx_recycle` remains disabled by default. This patch does not enable
   it or authorize an EFI deployment.
-- A PADDR buffer whose DONE bit is still clear remains host-owned. There is not
-  yet a deferred retry queue for that buffer; repeated not-DONE events can
-  therefore reduce the firmware's available RX pool. This intentionally fails
-  closed rather than returning DMA memory while firmware completion is
-  uncertain.
+- A PADDR buffer whose DONE bit is still clear remains host-owned and queued
+  for retry by a subsequent WMI pump. If the WMI pump exits or no later pump is
+  scheduled, the buffer remains host-owned and is not delivered/reposted; this
+  intentionally fails closed rather than returning DMA memory while firmware
+  completion is uncertain. Queue overflow is counted and also leaves the
+  buffer host-owned.
 - The current experimental recycle path is still a per-buffer append, not the
   Linux-style bounded batch refill worker. It must not be considered validated
   for sustained traffic.
@@ -84,9 +90,9 @@ host.
 
 ## Next engineering gate
 
-Before enabling recycling for a real-device test, implement a bounded pending
-repost queue with a low-watermark refill policy, define recovery for
-not-DONE buffers without reusing them prematurely, and validate PADDR fragment
-ownership. Then run the repository's full host checks and the Sequoia
-production build on the Mac development machine before any controlled USB-EFI
-test.
+Before enabling recycling for a real-device test, replace the remaining
+per-buffer append experiment with a low-watermark, bounded batch refill worker,
+validate PADDR fragment ownership, and prove the queue behavior under reentrant
+EAPOL/key installation. Then run the repository's full host checks and the
+Sequoia production build on the Mac development machine before any controlled
+USB-EFI test.
