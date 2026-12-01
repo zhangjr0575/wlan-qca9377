@@ -10253,45 +10253,45 @@ serviceOneRxPaddr(UInt32 id, UInt32 status)
     bool delivered = false;
     if (status == 1) {
         const UInt32 length = Ath10k::wmiReadLE32(buf + 24) & 0x3fffu;
-            const UInt32 mode = (Ath10k::wmiReadLE32(buf + 32) >> 8) & 3u;
-            const UInt8 *frame = buf + 300;
-            if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - 300) {
-                if (mode == 1) {
-                    if (ath10kIsEapolDataFrame(frame, length)) {
-                        ++rxEapolSeen;
-                        const UInt32 hdr = ath10kDataHeaderBytes(frame, length);
-                        if (length >= hdr + 15) {
-                            eapolRxLastInfo =
-                                (static_cast<UInt32>(frame[hdr + 13]) << 8) |
-                                static_cast<UInt32>(frame[hdr + 14]);
-                            if ((eapolRxLastInfo & 0x0080) &&
-                                !(eapolRxLastInfo & 0x0100)) {
-                                ++eapolRxMsg1;
-                                if (length >= hdr + 57)
-                                    ++eapolAnonceCount;
-                                const UInt32 idx =
-                                    eapolMsg1FrameCount % kEapolHist;
-                                eapolMsg1FrameLenHist[idx] = length;
-                                ++eapolMsg1FrameCount;
-                            }
-                            else if ((eapolRxLastInfo & 0x0080) &&
-                                     (eapolRxLastInfo & 0x0100) &&
-                                     (eapolRxLastInfo & 0x0040))
-                                ++eapolRxMsg3;
-                            else
-                                ++eapolRxOther;
+        const UInt32 mode = (Ath10k::wmiReadLE32(buf + 32) >> 8) & 3u;
+        const UInt8 *frame = buf + 300;
+        if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - 300) {
+            if (mode == 1) {
+                if (ath10kIsEapolDataFrame(frame, length)) {
+                    ++rxEapolSeen;
+                    const UInt32 hdr = ath10kDataHeaderBytes(frame, length);
+                    if (length >= hdr + 15) {
+                        eapolRxLastInfo =
+                            (static_cast<UInt32>(frame[hdr + 13]) << 8) |
+                            static_cast<UInt32>(frame[hdr + 14]);
+                        if ((eapolRxLastInfo & 0x0080) &&
+                            !(eapolRxLastInfo & 0x0100)) {
+                            ++eapolRxMsg1;
+                            if (length >= hdr + 57)
+                                ++eapolAnonceCount;
+                            const UInt32 idx =
+                                eapolMsg1FrameCount % kEapolHist;
+                            eapolMsg1FrameLenHist[idx] = length;
+                            ++eapolMsg1FrameCount;
                         }
+                        else if ((eapolRxLastInfo & 0x0080) &&
+                                 (eapolRxLastInfo & 0x0100) &&
+                                 (eapolRxLastInfo & 0x0040))
+                            ++eapolRxMsg3;
+                        else
+                            ++eapolRxOther;
                     }
-                    delivered = deliverRx80211Frame(frame, length);
-                } else if (mode == 2) {
-                    // 固件已转成 802.3：直接交给 BSD 输入。
-                    delivered = deliverRxEthernetFrame(frame, length);
-                } else {
-                    ++rxDropped;
                 }
+                delivered = deliverRx80211Frame(frame, length);
+            } else if (mode == 2) {
+                // 固件已转成 802.3：直接交给 BSD 输入。
+                delivered = deliverRxEthernetFrame(frame, length);
             } else {
                 ++rxDropped;
             }
+        } else {
+            ++rxDropped;
+        }
     } else {
         ++rxDropped;
     }
