@@ -19,6 +19,7 @@ void testWmiScanEvent();
 void testBmiBoot();
 void testHtcServices();
 void testM3State();
+void testRxOwnership();
 
 int main() {
     RUN_TEST(testScanCache);
@@ -37,6 +38,7 @@ int main() {
     RUN_TEST(testBmiBoot);
     RUN_TEST(testHtcServices);
     RUN_TEST(testM3State);
+    RUN_TEST(testRxOwnership);
 
     if (gFailures == 0) {
         printf("PASS: all tests\n");
