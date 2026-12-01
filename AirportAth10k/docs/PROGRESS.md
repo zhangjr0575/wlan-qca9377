@@ -1121,12 +1121,21 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   AddressSanitizer 与 UndefinedBehaviorSanitizer 编译运行通过。完整仓库
   `make tests` / `make check`、Sequoia Xcode 构建、`make check-refs` 与
   真机 RX 尚未执行，不记录为通过。
-- 限制：DONE 未就绪的 buffer 会保留 host-owned，但当前尚无 deferred retry
-  queue；若持续发生 not-DONE，RX pool 可能逐步耗尽。当前 recycle 仍是逐 buffer
-  append，不是 Linux 式 bounded batch refill；PADDR fragment/chained buffer 与
-  A-MSDU 语义仍待单独实现。故不得启用 recycle 实验开关或据此宣称持续 RX 已通。
+- 限制：DONE 未就绪或 pool sync 失败的 buffer 会进入固定容量、按 ID 去重的
+  pending FIFO，在后续 WMI pump 中重试；若 RX pump 退出则仍留在 host-owned，
+  不会提前归还 DMA。当前 recycle 仍是逐 buffer append，不是 Linux 式 bounded
+  batch refill；PADDR fragment/chained buffer 与 A-MSDU 语义仍待单独实现。故不得
+  启用 recycle 实验开关或据此宣称持续 RX 已通。
 - 详细记录：[RX ownership review](RX_OWNERSHIP_2026-12-01.md)。
 
 - 后续将 PADDR indication 内的 RX pool DMA 同步收敛为每批一次，避免同一批
   多 buffer 对整池重复执行 `syncFromDevice()`；同步失败时整批继续归 host，
   新增 `ath10k-rx-paddr-pool-sync-failures` 观测值。
+
+- 新增 `RXPendingQueue<1023>`：pool sync failure 或 DONE 未就绪的 ID 进入
+  固定容量 FIFO；按 ID 去重，后续 `wmiPumpOnceBody()` 在同一 pump owner 门内
+  重试；ring 重新配置成功后清空旧 pending。新增 pending depth/high-water/retry/drop
+  ioreg 计数，并扩展单测覆盖 FIFO、回绕、重复拒绝、容量边界和 clear。
+- 重新执行独立 Clang C++17 状态机测试，`-Wall -Wextra -Werror`、
+  AddressSanitizer、UndefinedBehaviorSanitizer 均通过。完整仓库测试和
+  Sequoia Xcode 构建仍未运行。
