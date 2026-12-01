@@ -719,7 +719,7 @@ public:
     UInt32 rxRingReposts;                  // RX 环重投递次数（vdev start 后）
     UInt32 rxPaddrInds, rxPaddrMpdus;
     UInt32 rxPaddrOwnershipErrors, rxPaddrNotDone, rxPaddrRecycled;
-    UInt32 rxPaddrRecycleFailures;      // 0x12 指示/MPDU 计数
+    UInt32 rxPaddrRecycleFailures, rxPaddrPoolSyncFailures;      // 0x12 指示/MPDU 计数
     UInt32 lastScanRoundEndTick;           // 上一轮扫描结束时的 tick
     UInt32 fastScanCompletions;            // 用现有结果直接完成的请求数（诊断）
     UInt32 scanNodeClears;                  // 历史计数（M1d52 起不再清节点，恒为 0）
