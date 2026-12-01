@@ -4639,7 +4639,6 @@ runHTTRxSetup()
         return false;
     }
     httRxRingPosted = Ath10k::kHTTRxPosted;
-    httRxOwnership.resetFirmwarePosted();
 
     // M1-d3：RX 环软件状态（槽位 → 缓冲 id 恒等映射，与 ring 初始化一致）
     if (!httRxIds) {
@@ -4677,6 +4676,8 @@ runHTTRxSetup()
         return false;
     }
     httSetupStage = 2;
+    // RX_RING_CFG is now submitted successfully: firmware owns the posted pool.
+    httRxOwnership.resetFirmwarePosted();
 
     // 3) AGGR_CFG
     bytes = Ath10k::buildHTTAggrCfg(frame, 64, httEndpoint, httSeq++);
@@ -10116,7 +10117,6 @@ repostHttRxRing()
     if (!httRxPool.syncForDevice() || !httRxRing.syncForDevice() ||
         !httRxIndex.syncForDevice())
         return false;
-    httRxOwnership.resetFirmwarePosted();
 
     // 同时重发 HTT RX_RING_CFG（HTT service 不走 credit）
     if (!httTxBuffer.allocated())
@@ -10129,6 +10129,7 @@ repostHttRxRing()
         ++rxRingReposts;
         return false;
     }
+    httRxOwnership.resetFirmwarePosted();
     ++rxRingReposts;
     IOLog("Ath10kHal: HTT RX ring reposted after vdev start (#%u)\n", rxRingReposts);
     return true;
