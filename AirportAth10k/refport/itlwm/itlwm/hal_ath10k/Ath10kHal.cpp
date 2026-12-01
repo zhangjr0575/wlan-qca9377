@@ -7952,6 +7952,7 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-paddr-not-done", rxPaddrNotDone);
     publishNumber(service, "ath10k-rx-paddr-recycled", rxPaddrRecycled);
     publishNumber(service, "ath10k-rx-paddr-recycle-failures", rxPaddrRecycleFailures);
+    publishNumber(service, "ath10k-rx-paddr-pool-sync-failures", rxPaddrPoolSyncFailures);
     if (httRxIndex.allocated()) {
         const auto *idx = static_cast<const UInt8 *>(httRxIndex.virtualAddress());
         publishNumber(service, "ath10k-rx-idx-page0", Ath10k::wmiReadLE32(idx));
@@ -10218,6 +10219,14 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
         return;
     }
 
+    // One indication can return multiple buffers. Synchronize the pool
+    // once for the complete ownership batch, not once per individual buffer.
+    if (!httRxPool.syncFromDevice()) {
+        ++rxPaddrPoolSyncFailures;
+        rxDropped += count;
+        return; // keep the entire batch host-owned; no DMA buffer is reused.
+    }
+
     for (UInt32 n = 0; n < count; ++n) {
         const UInt8 flags = f[22 + 8 * n];
         const UInt32 status = (flags & 0x01) ? 8u : 1u;   // bit0 = discard
@@ -10236,10 +10245,8 @@ serviceOneRxPaddr(UInt32 id, UInt32 status)
         ++rxDropped;
         return;
     }
-    if (!httRxPool.syncFromDevice()) {
-        ++rxDropped;
-        return;
-    }
+    // The complete PADDR indication's pool sync happened before this
+    // per-buffer dispatch, so descriptor reads share one coherent snapshot.
     auto *pool = static_cast<UInt8 *>(httRxPool.virtualAddress());
     const UInt8 *buf = pool + static_cast<UInt64>(id) * Ath10k::kHTTRxBufferBytes;
     // An indication alone does not permit reusing the DMA buffer. Require the
@@ -11453,6 +11460,7 @@ attach(IOPCIDevice *device)
     rxPaddrInds = rxPaddrMpdus = 0;
     rxPaddrOwnershipErrors = rxPaddrNotDone = rxPaddrRecycled = 0;
     rxPaddrRecycleFailures = 0;
+    rxPaddrPoolSyncFailures = 0;
     lastScanRoundEndTick = 0;
     fastScanCompletions = 0;
     scanNodeClears = 0;
