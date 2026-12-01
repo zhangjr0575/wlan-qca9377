@@ -1,0 +1,59 @@
+# NOTICE
+
+AirportAth10k is licensed under the GNU General Public License, version 3 or
+later (GPL-3.0-or-later). See `LICENSE`.
+
+This project is an independent work that references the following projects.
+No files in those projects are modified by this repository.
+
+## Ath10kMac
+
+- Project: Ath10kMac (community fork of jonasw8/Ath10kMac)
+- License: GPL-3.0
+- Used for: Qualcomm Atheros QCA6174/QCA9377 PCIe, CE, DMA, BMI, firmware
+  container parsing, OTP/board data, HTC, WMI TLV, HTT, connection state
+  machine, scan/BSS parsing, WPA2 supplicant, QCA9377 Samsung board profile.
+- Copyright and license notices remain in the original files. New files
+  derived from Ath10kMac retain the GPL-3.0-or-later terms.
+
+## itlwm / AirportItlwm
+
+- Project: itlwm (laobamac fork; upstream OpenIntelWireless/itlwm)
+- License: GPL-2.0-or-later (see the original file headers)
+- Used for: macOS IO80211Controller / IO80211Interface / IO80211InfraProtocol
+  glue, Skywalk/IO80211ControllerV2 integration, WCL protocol handling,
+  apple80211 ioctl semantics, link-state reporting, IOPCIEDeviceWrapper.
+- GPL-2.0-or-later is compatible with GPL-3.0-or-later. Original copyright
+  and license notices are retained in derived files.
+
+## Apple
+
+- IO80211Family, IOKit, Kernel.framework, MacKernelSDK headers and APIs.
+- The IO80211 private headers used at build time are not distributed in this
+  repository. Development builds reference a local itlwm checkout; release
+  builds must regenerate/verify them against the target macOS SDK and comply
+  with applicable terms.
+- MacKernelSDK is provided by Acidanthera under its own license.
+
+## Qualcomm Atheros firmware
+
+- `firmware-6.bin`, `board-2.bin`, `board.bin`, and OTP data are Qualcomm
+  Atheros firmware and are distributed under Qualcomm's separate terms.
+- This repository does not redistribute the firmware binaries. The build
+  script reads them from a local reference tree, verifies their SHA-256, and
+  generates a build-time payload header.
+- Before redistributing any binary that embeds firmware, read and retain:
+  - `firmware/LICENSE.QualcommAtheros_ath10k`
+  - `firmware/QCA9377/hw1.0/notice_ath10k_firmware-6.txt`
+  - `firmware/QCA9377/hw1.0/PROVENANCE.json`
+
+## Linux ath10k
+
+- Protocol layouts and constants are derived from the Linux kernel ath10k
+  driver (GPL-2.0) and the QCA9377 firmware ABI. See the original source for
+  copyright and license terms.
+
+## Trademarks
+
+Qualcomm, Atheros, QCA9377 are trademarks of their respective owners.
+macOS, IO80211Family, Airport are trademarks of Apple Inc.

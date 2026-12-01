@@ -1,0 +1,3 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# 仅允许 zhangjr 免密执行固定 root 包装器；不保存任何密码。
+zhangjr ALL=(root) NOPASSWD: /Library/PrivilegedHelperTools/airportath10k-deploy

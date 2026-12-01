@@ -1,0 +1,15 @@
+# Build outputs
+build/
+*.o
+*.su
+*.dSYM/
+*.kext/Contents/MacOS/
+
+# Generated firmware payload (do not commit)
+build/generated/
+src/firmware/Ath10kPayload.hpp
+
+# Editor / OS
+.DS_Store
+*.swp
+*~
