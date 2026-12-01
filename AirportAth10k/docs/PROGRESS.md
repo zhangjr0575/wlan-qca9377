@@ -1098,3 +1098,31 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   `master`、外部参考仓库、EFI，也没有加载或部署 kext。当前执行环境未运行
   macOS/Xcode，故 Xcode 编译与 `make check-refs` 仍须在开发机验证；
   本次不得将其记为已通过。
+
+
+## HTT explicit-PADDR RX 所有权保护（2026-12-01）
+
+- 对照 Linux ath10k `htt_rx.c` 的 explicit-PADDR 路径，确认固件返回的 DMA
+  地址不仅要落在 RX pool 范围内，还必须在 host 的 live-buffer ownership
+  记录中仍属于 firmware；重复/陈旧地址必须拒绝。Linux 在处理完成前不立即
+  复用 RX buffer，而由单独 refill task 按 ring fill level 分批补充。
+- 新增生产 HAL 的 `RXBufferOwnership<1023>`：ring 未配置前 pool 归 host；
+  成功提交 `HTT RX_RING_CFG` 后才转为 firmware-owned；每次 PADDR 完整批次
+  先校验 ID 范围、owner 与批次内重复项，再原子转交给 host。
+- `serviceOneRxPaddr()` 现在先同步 pool，再验证 DONE。DONE 未置位时保留
+  host ownership，不投递、不回收。已移除 PADDR 路径对 in-order read index
+  的推进；实验性 recycle 在 ring 和 index 两次 DMA sync 成功后才将 owner
+  转回 firmware。
+- 新增 ioreg 计数：firmware-owned / host-owned、ownership errors、not-DONE、
+  recycled、recycle-failures。默认 `ath10k_rx_recycle=0` 保持不变。
+- 新增 `tests/test_rx_ownership.cpp`，覆盖初始 owner、ring post、整批转移、
+  stale/重复/越界拒绝、回收与 reset；已把测试纳入 host test target。
+- 验证：独立 C++17 所有权状态机测试使用 Clang、`-Wall -Wextra -Werror`、
+  AddressSanitizer 与 UndefinedBehaviorSanitizer 编译运行通过。完整仓库
+  `make tests` / `make check`、Sequoia Xcode 构建、`make check-refs` 与
+  真机 RX 尚未执行，不记录为通过。
+- 限制：DONE 未就绪的 buffer 会保留 host-owned，但当前尚无 deferred retry
+  queue；若持续发生 not-DONE，RX pool 可能逐步耗尽。当前 recycle 仍是逐 buffer
+  append，不是 Linux 式 bounded batch refill；PADDR fragment/chained buffer 与
+  A-MSDU 语义仍待单独实现。故不得启用 recycle 实验开关或据此宣称持续 RX 已通。
+- 详细记录：[RX ownership review](RX_OWNERSHIP_2026-12-01.md)。
