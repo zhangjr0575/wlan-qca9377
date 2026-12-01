@@ -3507,6 +3507,10 @@ wmiPumpOnceBody(bool &gotEvent)
     if (!sampleFirmwareIndicator())
         return false;
 
+    // Retry buffers returned by explicit PADDR before DONE became visible.
+    // This executes inside the WMI pump's serialized ownership gate.
+    retryPendingRxPaddr();
+
     // CE1 可能积压多包 trailer，最多取两包，避免饿死 CE2
     for (UInt32 i = 0; i < 2; ++i) {
         bool hasPacket = false;
@@ -4677,6 +4681,7 @@ runHTTRxSetup()
     }
     httSetupStage = 2;
     // RX_RING_CFG is now submitted successfully: firmware owns the posted pool.
+    rxPaddrPending.clear();
     httRxOwnership.resetFirmwarePosted();
 
     // 3) AGGR_CFG
@@ -7953,6 +7958,10 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-paddr-recycled", rxPaddrRecycled);
     publishNumber(service, "ath10k-rx-paddr-recycle-failures", rxPaddrRecycleFailures);
     publishNumber(service, "ath10k-rx-paddr-pool-sync-failures", rxPaddrPoolSyncFailures);
+    publishNumber(service, "ath10k-rx-paddr-pending", rxPaddrPending.count());
+    publishNumber(service, "ath10k-rx-paddr-pending-high", rxPaddrPendingHigh);
+    publishNumber(service, "ath10k-rx-paddr-pending-retries", rxPaddrPendingRetries);
+    publishNumber(service, "ath10k-rx-paddr-pending-drops", rxPaddrPendingDrops);
     if (httRxIndex.allocated()) {
         const auto *idx = static_cast<const UInt8 *>(httRxIndex.virtualAddress());
         publishNumber(service, "ath10k-rx-idx-page0", Ath10k::wmiReadLE32(idx));
@@ -10130,6 +10139,7 @@ repostHttRxRing()
         ++rxRingReposts;
         return false;
     }
+    rxPaddrPending.clear();
     httRxOwnership.resetFirmwarePosted();
     ++rxRingReposts;
     IOLog("Ath10kHal: HTT RX ring reposted after vdev start (#%u)\n", rxRingReposts);
@@ -10176,6 +10186,40 @@ serviceHttRxIndication(const UInt8 *f, UInt32 bytes)
 //   f+10   peer id
 //   f+14   地址条数
 //   f+16   起每 8 字节：[u32 addr][u16 len][u8 rssi?][u8 flags]，flags bit0 = discard
+bool Ath10kHal::
+queueRxPaddrRetry(UInt32 id, UInt32 status)
+{
+    if (!rxPaddrPending.push(id, static_cast<UInt8>(status))) {
+        ++rxPaddrPendingDrops;
+        ++rxDropped;
+        return false;
+    }
+    const UInt32 pending = rxPaddrPending.count();
+    if (pending > rxPaddrPendingHigh)
+        rxPaddrPendingHigh = pending;
+    return true;
+}
+
+void Ath10kHal::
+retryPendingRxPaddr()
+{
+    if (rxPaddrPending.empty() || !httRxPool.allocated())
+        return;
+    if (!httRxPool.syncFromDevice()) {
+        ++rxPaddrPoolSyncFailures;
+        return;
+    }
+
+    const UInt32 retryCount = rxPaddrPending.count();
+    for (UInt32 i = 0; i < retryCount; ++i) {
+        Ath10k::RXPendingBuffer item{};
+        if (!rxPaddrPending.pop(item))
+            break;
+        ++rxPaddrPendingRetries;
+        serviceOneRxPaddr(item.id, item.status);
+    }
+}
+
 void Ath10kHal::
 serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
 {
@@ -10223,8 +10267,12 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
     // once for the complete ownership batch, not once per individual buffer.
     if (!httRxPool.syncFromDevice()) {
         ++rxPaddrPoolSyncFailures;
-        rxDropped += count;
-        return; // keep the entire batch host-owned; no DMA buffer is reused.
+        for (UInt32 n = 0; n < count; ++n) {
+            const UInt8 flags = f[22 + 8 * n];
+            const UInt32 status = (flags & 0x01) ? 8u : 1u;
+            (void)queueRxPaddrRetry(ids[n], status);
+        }
+        return; // keep the batch host-owned and retry after a later pump.
     }
 
     for (UInt32 n = 0; n < count; ++n) {
@@ -10254,6 +10302,7 @@ serviceOneRxPaddr(UInt32 id, UInt32 status)
     if (!(Ath10k::wmiReadLE32(buf + 4) & 0x80000000u)) {
         ++rxNotDone;
         ++rxPaddrNotDone;
+        (void)queueRxPaddrRetry(id, status);
         return;
     }
 
@@ -11461,6 +11510,8 @@ attach(IOPCIDevice *device)
     rxPaddrOwnershipErrors = rxPaddrNotDone = rxPaddrRecycled = 0;
     rxPaddrRecycleFailures = 0;
     rxPaddrPoolSyncFailures = 0;
+    rxPaddrPending.clear();
+    rxPaddrPendingRetries = rxPaddrPendingDrops = rxPaddrPendingHigh = 0;
     lastScanRoundEndTick = 0;
     fastScanCompletions = 0;
     scanNodeClears = 0;
