@@ -7945,6 +7945,12 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-ring-posted", httRxRingPosted);
     publishNumber(service, "ath10k-rx-idx-read", httRxReadIdx);
     publishNumber(service, "ath10k-rx-idx-write", httRxWriteIdx);
+    publishNumber(service, "ath10k-rx-paddr-firmware-owned", httRxOwnership.firmwareOwnedCount());
+    publishNumber(service, "ath10k-rx-paddr-host-owned", httRxOwnership.hostOwnedCount());
+    publishNumber(service, "ath10k-rx-paddr-ownership-errors", rxPaddrOwnershipErrors);
+    publishNumber(service, "ath10k-rx-paddr-not-done", rxPaddrNotDone);
+    publishNumber(service, "ath10k-rx-paddr-recycled", rxPaddrRecycled);
+    publishNumber(service, "ath10k-rx-paddr-recycle-failures", rxPaddrRecycleFailures);
     if (httRxIndex.allocated()) {
         const auto *idx = static_cast<const UInt8 *>(httRxIndex.virtualAddress());
         publishNumber(service, "ath10k-rx-idx-page0", Ath10k::wmiReadLE32(idx));
@@ -11448,6 +11454,8 @@ attach(IOPCIDevice *device)
     rxLastStatus = 0xffffffffu;
     rxRingReposts = 0;
     rxPaddrInds = rxPaddrMpdus = 0;
+    rxPaddrOwnershipErrors = rxPaddrNotDone = rxPaddrRecycled = 0;
+    rxPaddrRecycleFailures = 0;
     lastScanRoundEndTick = 0;
     fastScanCompletions = 0;
     scanNodeClears = 0;
