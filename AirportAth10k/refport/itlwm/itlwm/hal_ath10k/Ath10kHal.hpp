@@ -307,6 +307,8 @@ private:
     // M1-d3：固件实际用的是 explicit paddr 模式（HTT 0x12），按地址 id 投递
     void serviceHttRxPaddr(const UInt8 *f, UInt32 bytes);
     void serviceOneRxPaddr(UInt32 id, UInt32 status);
+    bool queueRxPaddrRetry(UInt32 id, UInt32 status);
+    void retryPendingRxPaddr();
     bool deliverRx80211Frame(const UInt8 *frame, UInt32 length);
     bool deliverRxEthernetFrame(const UInt8 *frame, UInt32 length);
     bool submitMgmtFrame(const UInt8 *frame, UInt32 length);
@@ -620,7 +622,8 @@ public:
     Ath10kDMABuffer httRxIndex;            // 写索引环（8 B）
     Ath10kDMABuffer httRxRing;             // 描述符环（2048 × 4 B）
     Ath10kDMABuffer httRxPool;
-    Ath10k::RXBufferOwnership<1023> httRxOwnership;             // 接收缓冲池（1023 × 2048 B）
+    Ath10k::RXBufferOwnership<1023> httRxOwnership;
+    Ath10k::RXPendingQueue<1023> rxPaddrPending;
     bool   httSetupOk;
     UInt32 httSetupStage;                  // 0 未开始，1 VERSION_REQ，2 RING_CFG，3 AGGR_CFG
     const char *httSetupStatus;
@@ -720,6 +723,7 @@ public:
     UInt32 rxPaddrInds, rxPaddrMpdus;                            // HTT 0x12 indications / buffers
     UInt32 rxPaddrOwnershipErrors, rxPaddrNotDone, rxPaddrRecycled;
     UInt32 rxPaddrRecycleFailures, rxPaddrPoolSyncFailures;
+    UInt32 rxPaddrPendingRetries, rxPaddrPendingDrops, rxPaddrPendingHigh;
     UInt32 lastScanRoundEndTick;           // 上一轮扫描结束时的 tick
     UInt32 fastScanCompletions;            // 用现有结果直接完成的请求数（诊断）
     UInt32 scanNodeClears;                  // 历史计数（M1d52 起不再清节点，恒为 0）
