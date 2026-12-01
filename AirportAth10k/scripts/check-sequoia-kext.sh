@@ -5,7 +5,7 @@
 
 set -eu
 
-KEXT=\${1:-}
+KEXT=${1:-}
 [ -n "$KEXT" ] || {
     echo "usage: $0 /path/to/AirportItlwm.kext" >&2
     exit 2
