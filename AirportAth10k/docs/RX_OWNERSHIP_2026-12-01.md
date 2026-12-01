@@ -1,0 +1,89 @@
+# HTT explicit-PADDR RX buffer ownership review
+
+Date: 2026-12-01
+
+## Scope
+
+This change is limited to the production Sequoia HAL under
+`refport/itlwm/itlwm/hal_ath10k/`. It addresses only the ownership boundary for
+the fixed 1023-buffer, 2048-byte HTT RX pool when firmware emits explicit PADDR
+indications (HTT type `0x12`).
+
+It does not claim to complete RX fragment chaining, A-MSDU assembly, a bounded
+replenishment worker, WPA2 association, or bidirectional data traffic.
+
+## Reference contract
+
+Linux ath10k's explicit-PADDR path resolves each returned DMA address against
+the live RX-buffer lookup, removes the buffer from that lookup, decreases the
+ring fill count, and does not immediately reuse the buffer while RX processing
+may still reference it. The refill path runs separately and refills in bounded
+batches toward the configured ring fill level:
+
+- `htt_rx_pop_paddr()` and the PADDR lookup/removal path:
+  https://codebrowser.dev/linux/linux/drivers/net/wireless/ath/ath10k/htt_rx.c.html
+- RX processing comments and deferred refill rationale:
+  https://codebrowser.dev/linux/linux/drivers/net/wireless/ath/ath10k/htt_rx.c.html#L458
+- Refill task and bounded target fill:
+  https://codebrowser.dev/linux/linux/drivers/net/wireless/ath/ath10k/htt_rx.c.html#L226
+
+This is stricter than merely checking whether an address falls inside the DMA
+pool. An in-range address can still be stale, repeated, or already held by the
+host.
+
+## Changes
+
+1. Added `Ath10kRxOwnership.hpp`. The pool starts host-owned before the RX ring
+   is configured. Only after `HTT RX_RING_CFG` submission succeeds is the full
+   pool marked firmware-owned.
+2. `serviceHttRxPaddr()` validates the complete PADDR list before changing
+   state. It rejects invalid addresses, IDs already held by the host, and
+   duplicate IDs within one indication as one transaction; it does not accept
+   only a prefix of a malformed batch.
+3. `serviceOneRxPaddr()` requires the ID to be host-owned, synchronizes the RX
+   pool from the device, then checks the descriptor DONE bit. If DONE is not
+   visible, the buffer remains host-owned and is not delivered or reposted.
+4. The opt-in recycle path appends the address, synchronizes the ring, updates
+   and synchronizes the index, and only then transfers ownership back to
+   firmware. The PADDR path no longer advances the in-order RX read index.
+5. Added ioreg counters for firmware-owned buffers, host-owned buffers,
+   ownership errors, not-DONE indications, successful reposts, and repost
+   failures.
+
+## Tests and validation
+
+- Added `tests/test_rx_ownership.cpp` to the repository's host test target.
+  Coverage includes initial ownership, full-ring posting, batch transfer,
+  duplicate/stale/out-of-range rejection without partial mutation, repost
+  validation, and ring reset.
+- Independently compiled and ran a standalone C++17 state-transition harness
+  with Clang, `-Wall -Wextra -Werror`, AddressSanitizer, and
+  UndefinedBehaviorSanitizer. The assertions passed.
+- The complete repository `make tests`, `make check`, Sequoia Xcode build,
+  `make check-refs`, and real-device RX tests have not been run in this
+  execution environment.
+
+## Safety boundary and known limitations
+
+- `ath10k_rx_recycle` remains disabled by default. This patch does not enable
+  it or authorize an EFI deployment.
+- A PADDR buffer whose DONE bit is still clear remains host-owned. There is not
+  yet a deferred retry queue for that buffer; repeated not-DONE events can
+  therefore reduce the firmware's available RX pool. This intentionally fails
+  closed rather than returning DMA memory while firmware completion is
+  uncertain.
+- The current experimental recycle path is still a per-buffer append, not the
+  Linux-style bounded batch refill worker. It must not be considered validated
+  for sustained traffic.
+- PADDR fragment/chained-buffer semantics and end-to-end A-MSDU delivery still
+  require separate work and tests.
+- No association, WPA2 handshake, DHCP, or sustained RX/TX success is claimed.
+
+## Next engineering gate
+
+Before enabling recycling for a real-device test, implement a bounded pending
+repost queue with a low-watermark refill policy, define recovery for
+not-DONE buffers without reusing them prematurely, and validate PADDR fragment
+ownership. Then run the repository's full host checks and the Sequoia
+production build on the Mac development machine before any controlled USB-EFI
+test.
