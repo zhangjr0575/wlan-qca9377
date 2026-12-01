@@ -40,9 +40,10 @@ host.
    state. It rejects invalid addresses, IDs already held by the host, and
    duplicate IDs within one indication as one transaction; it does not accept
    only a prefix of a malformed batch.
-3. `serviceOneRxPaddr()` requires the ID to be host-owned, synchronizes the RX
-   pool from the device, then checks the descriptor DONE bit. If DONE is not
-   visible, the buffer remains host-owned and is not delivered or reposted.
+3. The PADDR indication path synchronizes the RX pool once for the complete
+   batch; the retry path synchronizes once per retry pass. `serviceOneRxPaddr()`
+   requires the ID to be host-owned and checks the descriptor DONE bit. If DONE
+   is not visible, the buffer remains host-owned and is not delivered/reposted.
 4. After the complete PADDR list has been accepted, the pool is synchronized
    once for the entire indication batch; individual buffers then share that
    synchronized snapshot. A failed pool sync leaves the whole batch host-owned.
