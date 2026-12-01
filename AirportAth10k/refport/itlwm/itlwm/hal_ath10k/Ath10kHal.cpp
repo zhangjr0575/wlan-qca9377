@@ -4639,6 +4639,7 @@ runHTTRxSetup()
         return false;
     }
     httRxRingPosted = Ath10k::kHTTRxPosted;
+    httRxOwnership.resetFirmwarePosted();
 
     // M1-d3：RX 环软件状态（槽位 → 缓冲 id 恒等映射，与 ring 初始化一致）
     if (!httRxIds) {
@@ -10109,6 +10110,7 @@ repostHttRxRing()
     if (!httRxPool.syncForDevice() || !httRxRing.syncForDevice() ||
         !httRxIndex.syncForDevice())
         return false;
+    httRxOwnership.resetFirmwarePosted();
 
     // 同时重发 HTT RX_RING_CFG（HTT service 不走 credit）
     if (!httTxBuffer.allocated())
@@ -10170,23 +10172,49 @@ void Ath10kHal::
 serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
 {
     ++rxPaddrInds;
+    if (!f || bytes < 16 || !httRxPool.allocated()) {
+        ++rxIndBad;
+        ++rxPaddrOwnershipErrors;
+        return;
+    }
+
     const UInt32 count = Ath10k::htcReadLE16(f + 14);
     if (!count || count > 64 || 16 + 8 * count > bytes) {
         ++rxIndBad;
         return;
     }
+
+    // Validate the whole indication before changing any ownership. Linux
+    // ath10k removes each returned paddr from its live-buffer lookup; a stale
+    // or repeated address must not be delivered or posted a second time.
+    UInt16 ids[64]{};
     for (UInt32 n = 0; n < count; ++n) {
         const UInt32 address = Ath10k::wmiReadLE32(f + 16 + 8 * n);
-        const UInt8 flags = f[22 + 8 * n];
-        // 用 DMA 地址反查缓冲 id（策略层已覆盖越界/未对齐/哨兵地址）
         UInt32 id = 0;
         if (!Ath10k::httRxBufferId(address, httRxPool.dmaAddress(),
                                    Ath10k::kHTTRxPosted, id)) {
+            ++rxIndBad;
+            ++rxPaddrOwnershipErrors;
             ++rxDropped;
-            continue;
+            return;
         }
+        ids[n] = static_cast<UInt16>(id);
+    }
+
+    if (!httRxOwnership.takeFirmwareBatch(ids, count)) {
+        ++rxIndBad;
+        ++rxPaddrOwnershipErrors;
+        rxDropped += count;
+        IOLog("Ath10kHal: HTT PADDR duplicate/stale ownership batch rejected count=%u fw-owned=%u host-owned=%u\n",
+              count, httRxOwnership.firmwareOwnedCount(),
+              httRxOwnership.hostOwnedCount());
+        return;
+    }
+
+    for (UInt32 n = 0; n < count; ++n) {
+        const UInt8 flags = f[22 + 8 * n];
         const UInt32 status = (flags & 0x01) ? 8u : 1u;   // bit0 = discard
-        serviceOneRxPaddr(id, status);
+        serviceOneRxPaddr(ids[n], status);
     }
 }
 
@@ -10196,12 +10224,24 @@ serviceOneRxPaddr(UInt32 id, UInt32 status)
     ++rxPaddrMpdus;
     ++rxMpdus;
     rxLastStatus = status;
+    if (!httRxOwnership.isHostOwned(id)) {
+        ++rxPaddrOwnershipErrors;
+        ++rxDropped;
+        return;
+    }
     if (!httRxPool.syncFromDevice()) {
         ++rxDropped;
         return;
     }
     auto *pool = static_cast<UInt8 *>(httRxPool.virtualAddress());
     const UInt8 *buf = pool + static_cast<UInt64>(id) * Ath10k::kHTTRxBufferBytes;
+    // An indication alone does not permit reusing the DMA buffer. Require the
+    // device DONE bit after syncing the pool; otherwise retain host ownership.
+    if (!(Ath10k::wmiReadLE32(buf + 4) & 0x80000000u)) {
+        ++rxNotDone;
+        ++rxPaddrNotDone;
+        return;
+    }
 
     bool delivered = false;
     if (status == 1) {
@@ -10255,26 +10295,45 @@ serviceOneRxPaddr(UInt32 id, UInt32 status)
     if (delivered)
         ++rxDelivered;
 
-    // 回收：把该缓冲重新放回环尾并推进索引。
-    // M1d90：默认关闭，先验证"同一 DMA 地址重复入环"是否会让固件在
-    // 第二帧（EAPOL #3）前断言；短握手只需 1023 个缓冲中的几个。
-    if (rxRecycleEnabled && httRxRing.allocated() && httRxIndex.allocated()) {
+    // Repost only after the complete CPU-side read and successful DMA sync.
+    // Explicit PADDR mode has no FIFO read index: firmware returns buffer IDs,
+    // while the host append index advances only after ring + index sync succeed.
+    if (rxRecycleEnabled) {
+        if (!httRxRing.allocated() || !httRxIndex.allocated() ||
+            !httRxOwnership.isHostOwned(id)) {
+            ++rxPaddrRecycleFailures;
+            return;
+        }
+
         const UInt32 mask = Ath10k::kHTTRingEntries - 1u;
         auto *ring = static_cast<UInt8 *>(httRxRing.virtualAddress());
         const UInt32 writeSlot = httRxWriteIdx & mask;
+        const UInt32 nextWrite = (httRxWriteIdx + 1u) & mask;
         Ath10k::htcWriteLE32(ring + 4 * writeSlot,
             static_cast<UInt32>(httRxPool.dmaAddress() +
                                 static_cast<UInt64>(id) * Ath10k::kHTTRxBufferBytes));
         if (httRxIds)
             httRxIds[writeSlot] = static_cast<UInt16>(id);
-        httRxReadIdx = (httRxReadIdx + 1) & mask;
-        httRxWriteIdx = (httRxWriteIdx + 1) & mask;
+
         OSSynchronizeIO();
-        if (httRxRing.syncForDevice()) {
-            Ath10k::htcWriteLE32(static_cast<UInt8 *>(httRxIndex.virtualAddress()),
-                                 httRxWriteIdx);
-            httRxIndex.syncForDevice();
+        if (!httRxRing.syncForDevice()) {
+            ++rxPaddrRecycleFailures;
+            return;
         }
+        Ath10k::htcWriteLE32(static_cast<UInt8 *>(httRxIndex.virtualAddress()),
+                             nextWrite);
+        OSSynchronizeIO();
+        if (!httRxIndex.syncForDevice()) {
+            ++rxPaddrRecycleFailures;
+            return;
+        }
+        if (!httRxOwnership.repostToFirmware(id)) {
+            ++rxPaddrOwnershipErrors;
+            ++rxPaddrRecycleFailures;
+            return;
+        }
+        httRxWriteIdx = nextWrite;
+        ++rxPaddrRecycled;
     }
 }
 
