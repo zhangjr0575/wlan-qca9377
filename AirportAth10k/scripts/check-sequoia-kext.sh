@@ -39,15 +39,15 @@ fail() {
     exit 1
 }
 plist_value() {
-    "$PLIST_BUDDY" -c "Print $2" "$PLIST" 2>/dev/null
+    "$PLIST_BUDDY" -c "Print $1" "$PLIST" 2>/dev/null
 }
 
 plutil -lint "$PLIST" >/dev/null || fail "Info.plist is invalid."
 
-BUNDLE_ID=$(plist_value "$PLIST" ":CFBundleIdentifier") || fail "CFBundleIdentifier missing."
+BUNDLE_ID=$(plist_value ":CFBundleIdentifier") || fail "CFBundleIdentifier missing."
 [ "$BUNDLE_ID" = "io.github.airportath10k.AirportAth10kRef" ] || fail "Unexpected bundle identifier: $BUNDLE_ID"
 
-EXECUTABLE=$(plist_value "$PLIST" ":CFBundleExecutable") || fail "CFBundleExecutable missing."
+EXECUTABLE=$(plist_value ":CFBundleExecutable") || fail "CFBundleExecutable missing."
 [ -n "$EXECUTABLE" ] || fail "CFBundleExecutable is empty."
 BINARY="$KEXT/Contents/MacOS/$EXECUTABLE"
 [ -f "$BINARY" ] || fail "kext executable missing: $BINARY"
@@ -55,12 +55,12 @@ BINARY="$KEXT/Contents/MacOS/$EXECUTABLE"
 ARCHS=$(lipo -archs "$BINARY") || fail "Unable to inspect kext executable architectures."
 [ "$ARCHS" = "x86_64" ] || fail "Expected an x86_64-only executable, got: $ARCHS"
 
-CONTROLLER_ID=$(plist_value "$PLIST" ":IOKitPersonalities:NetworkController:CFBundleIdentifier") || fail "NetworkController personality missing."
+CONTROLLER_ID=$(plist_value ":IOKitPersonalities:NetworkController:CFBundleIdentifier") || fail "NetworkController personality missing."
 [ "$CONTROLLER_ID" = "$BUNDLE_ID" ] || fail "NetworkController bundle identifier mismatch."
-CONTROLLER_CLASS=$(plist_value "$PLIST" ":IOKitPersonalities:NetworkController:IOClass") || fail "NetworkController IOClass missing."
+CONTROLLER_CLASS=$(plist_value ":IOKitPersonalities:NetworkController:IOClass") || fail "NetworkController IOClass missing."
 [ "$CONTROLLER_CLASS" = "AirportItlwm" ] || fail "Unexpected controller class: $CONTROLLER_CLASS"
 
-PCI_MATCH=$(plist_value "$PLIST" ":IOKitPersonalities:itlwm:IOPCIMatch") || fail "PCI match personality missing."
+PCI_MATCH=$(plist_value ":IOKitPersonalities:itlwm:IOPCIMatch") || fail "PCI match personality missing."
 case " $PCI_MATCH " in
     *"0x0042168c"*) ;;
     *) fail "QCA9377 PCI ID 0x0042168c is not present in IOPCIMatch." ;;
@@ -71,7 +71,7 @@ for dependency in \
     "com.apple.iokit.IONetworkingFamily" \
     "com.apple.iokit.IOSkywalkFamily"
 do
-    plist_value "$PLIST" ":OSBundleLibraries:$dependency" >/dev/null ||
+    plist_value ":OSBundleLibraries:$dependency" >/dev/null ||
         fail "Required kernel dependency missing: $dependency"
 done
 
