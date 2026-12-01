@@ -4,7 +4,7 @@
 
 目标平台：Samsung NP800G5M-X06CN / macOS Sequoia 15.7.5（24G624）/ Intel x86_64。
 
-> 当前状态：**M1、M2 完成，M3 进行中**。固件/HTC/WMI/HTT 启动链、扫描与 ScanCache 已在真机验证；M3 已到 VDEV_START / PEER_CREATE，peer-map 仍待正式移植。详见 [PROGRESS.md](docs/PROGRESS.md)。
+> 当前状态：**Sequoia 原生扫描已在真机验证，关联与数据面仍在推进**。2026-11-30 的 M1d142 验证中，CoreWLAN 已能返回 12 个网络且未观察到新增 panic；尚未完成关联、稳定 WPA2 数据传输与 DHCP 验收。正式生产路线为 `AirportItlwm-Sequoia + WCL + Skywalk + Ath10kHal`。详见 [PROGRESS.md](docs/PROGRESS.md)。
 
 ## 开发目录与参考项目（必须遵守）
 
@@ -84,7 +84,7 @@ cd AirportAth10k
 # 1) 校验两个参考项目未被修改（与创建项目时的快照比对）
 make check-refs
 
-# 2) 宿主机测试 + ABI/内核 crypto 编译检查（不需要内核权限）
+# 2) 宿主机测试 + ABI/内核 crypto 编译检查 + Sequoia 生产 kext 构建验收
 make check
 
 # 3) 校验固件容器并生成 manifest（不写入参考项目）
@@ -113,9 +113,11 @@ sudo sh scripts/deploy-efi.sh --disk diskXsY build/Ath10kProbe.kext \
 | --- | --- | --- |
 | `make probe` | `build/Ath10kProbe.kext` | 只读诊断：匹配 `168c:0042`，打印 subsystem、BAR0、chip ID/revision、FW indicator、CE ring 寄存器。不做 DMA、不下载固件、不复位设备。 |
 | `make bootprobe` | `build/Ath10kBootProbe.kext` | M1 前置诊断：映射 BAR0、唤醒、冷复位、等 target init、复核 chip revision。**会复位 Wi-Fi 设备**，不要与其它 Wi-Fi kext 同时加载。另有 `make bootprobe-bmi`、`make bootprobe-upload`、`make bootprobe-otp`、`make bootprobe-firmware` 四个逐级写入 target 的诊断 bundle。 |
-| `make kext` | `build/AirportAth10k.kext` | 原生 Wi-Fi 适配骨架（legacy 头文件，macOS 14/15.1）。在 Darwin 24+（Sequoia 15.x）上 `probe` 会拒绝附着；Sequoia 构建在 M2 用 WCL target 提供。 |
+| `make kext` | `build/AirportAth10k.kext` | 历史 legacy IO80211 适配骨架，不是 Sequoia 正式产物。 |
+| `make production-sequoia` | `build/sequoia/Products/Release/Sequoia/AirportItlwm.kext` | 构建并验收实际生产的 `AirportItlwm-Sequoia` x86_64/WCL/Skywalk/Ath10kHal bundle；不部署、不加载。 |
+| `make check-production` | 同上 | 仅运行 Sequoia 正式生产 kext 构建与 bundle 静态验收。 |
 | `make tests` | `build/tests/ath10k-core-tests`、`build/tests/supplicant-selftest` | 扫描缓存、WMI 编码/INIT、寄存器、BMI、CE ring、HTC、固件 profile、启动状态机、WCL 协议、WPA2 四次握手向量。 |
-| `make check` | 控制台报告 | 运行上述测试 + IO80211 ABI 断言 + 内核 crypto 编译检查。 |
+| `make check` | 控制台报告 | 运行宿主机测试、legacy 构建、IO80211 ABI/内核 crypto 检查，并构建与验收 Sequoia 正式生产 bundle。 |
 | `make firmware` | `build/generated/Ath10kPayload.hpp` | 从参考固件目录校验并生成内嵌 payload（M0 仅生成 manifest 与头文件）。 |
 | `make check-refs` | 控制台报告 | 比对 `docs/reference-snapshot.sha256`，证明 `Ath10kMac/` 与 `itlwm/` 未被修改。 |
 
@@ -147,3 +149,4 @@ sudo sh scripts/deploy-efi.sh --disk diskXsY build/Ath10kProbe.kext \
 | [参考阅读记录](docs/research/analysis-log.md) | 两项目源码/文档覆盖范围、交叉验证与未决问题 |
 | [2026-11-27 真机记录](docs/bringup/2026-11-27-host.md) | 目标机只读确认：PCI/BAR0/现有驱动冲突 |
 | [OpenCore 部署](docs/install-opencore.md) | USB EFI、Kernel -> Add、一键部署脚本与回滚 |
+| [Sequoia 生产构建](docs/PRODUCTION_BUILD.md) | 正式 Xcode scheme、SDK 路径、产物校验与构建边界 |
