@@ -1075,3 +1075,26 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - `en4` 当前仍未关联、未取得 DHCP。旧 `build/ath10k-diag` 只匹配 BootProbe 的
   `Ath10kPciDevice` 服务，不能用于当前 `AirportItlwm` 正式驱动；关联与 WPA2
   需通过系统 Wi-Fi UI/CoreWLAN 触发后继续验证。
+
+
+## Sequoia 生产构建纳入常规检查（2026-12-01）
+
+- 工程复核确认正式生产产物来自 `refport/itlwm/itlwm.xcodeproj` 的
+  `AirportItlwm-Sequoia` scheme；该目标编入 `Ath10kHal.cpp`，启用
+  `AIRPORT_WCL`、`AIRPORT_ATH10K`、`IO80211FAMILY_V2` 与
+  `__IO80211_TARGET=__MAC_15_2`，目标架构 x86_64、最低部署版本 15.2。
+- 发现原 `make check` 没有构建这个实际生产目标，只构建 legacy kext、
+  probe、bootprobe 与 V2 skeleton；因此以往 `make check` 通过不能单独证明
+  Sequoia 生产 bundle 能编译。
+- 新增 `make production-sequoia` / `make check-production`，
+  并把 `check-production` 纳入完整 `make check`。新增构建脚本自动定位
+  MacKernelSDK；仅在缺失项目内 SDK 路径时临时建立被忽略的符号链接，
+  不覆盖已有 SDK、不改写参考目录。
+- 新增 `check-sequoia-kext.sh`，验收 x86_64-only、bundle ID、
+  NetworkController、QCA9377 PCI match 和 IO80211/IONetworking/Skywalk
+  依赖，并输出可执行文件 SHA-256。
+- 新增 `docs/PRODUCTION_BUILD.md`，更新 README 的生产路线与构建目标说明。
+- 本次仅修改 `AirportAth10k/` 内的 Makefile、脚本与文档；没有修改
+  `master`、外部参考仓库、EFI，也没有加载或部署 kext。当前执行环境未运行
+  macOS/Xcode，故 Xcode 编译与 `make check-refs` 仍须在开发机验证；
+  本次不得将其记为已通过。
