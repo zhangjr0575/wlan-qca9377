@@ -132,7 +132,8 @@ TEST_SRC := \
     tests/test_firmware_plan.cpp \
     tests/test_bmi_boot.cpp \
     tests/test_htc_services.cpp \
-    tests/test_m3_state.cpp
+    tests/test_m3_state.cpp \
+    tests/test_rx_ownership.cpp
 
 TEST_BIN := $(BUILD)/tests/ath10k-core-tests
 SUPP_TEST_BIN := $(BUILD)/tests/supplicant-selftest
@@ -210,7 +211,7 @@ check: tests kext probe bootprobe v2 check-production
 
 $(TEST_BIN): $(TEST_SRC) src/common/Ath10kTypes.hpp src/core/Ath10kScanCache.hpp src/core/Ath10kWmiCodec.hpp
 	@mkdir -p $(dir $@)
-	$(CXX) -std=c++17 -O2 -g $(WARNINGS) -I$(PROJ_ROOT)/src/common -I$(PROJ_ROOT)/src/core -I$(PROJ_ROOT)/src/hal -I$(PROJ_ROOT)/src/firmware -I$(PROJ_ROOT)/src/m3 -I$(PROJ_ROOT)/src/m3/port/include -I$(PROJ_ROOT)/src/m3/port/shared -I$(PROJ_ROOT)/src/airport/wcl \
+	$(CXX) -std=c++17 -O2 -g $(WARNINGS) -I$(PROJ_ROOT)/src/common -I$(PROJ_ROOT)/src/core -I$(PROJ_ROOT)/src/hal -I$(PROJ_ROOT)/src/firmware -I$(PROJ_ROOT)/src/m3 -I$(PROJ_ROOT)/src/m3/port/include -I$(PROJ_ROOT)/src/m3/port/shared -I$(PROJ_ROOT)/src/airport/wcl -I$(PROJ_ROOT)/refport/itlwm/itlwm/hal_ath10k \
 	    $(TEST_SRC) -o $@
 
 $(SUPP_TEST_BIN): tests/test_supplicant.cpp tests/security_vectors.inc tests/rekey_vectors.inc src/core/Ath10kSupplicant.hpp src/core/Ath10kSecurity.hpp src/core/Ath10kPsk.hpp
