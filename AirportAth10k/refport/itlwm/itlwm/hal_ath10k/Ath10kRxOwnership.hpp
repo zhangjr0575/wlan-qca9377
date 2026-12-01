@@ -86,4 +86,60 @@ private:
     uint32_t hostOwnedCount_ = 0;
 };
 
+
+struct RXPendingBuffer {
+    uint16_t id = 0;
+    uint8_t status = 0;
+};
+
+// Fixed-size, allocation-free retry queue for buffers returned by PADDR before
+// the host can observe DONE. Each ID may be queued at most once.
+template <uint32_t BufferCount>
+class RXPendingQueue {
+    static_assert(BufferCount > 0, "RX pending queue must not be empty");
+
+public:
+    bool push(uint32_t id, uint8_t status) {
+        if (id >= BufferCount || count_ == BufferCount || pending_[id])
+            return false;
+        items_[tail_].id = static_cast<uint16_t>(id);
+        items_[tail_].status = status;
+        pending_[id] = true;
+        tail_ = (tail_ + 1u) % BufferCount;
+        ++count_;
+        return true;
+    }
+
+    bool pop(RXPendingBuffer &item) {
+        if (!count_)
+            return false;
+        item = items_[head_];
+        head_ = (head_ + 1u) % BufferCount;
+        --count_;
+        if (item.id < BufferCount)
+            pending_[item.id] = false;
+        return true;
+    }
+
+    bool contains(uint32_t id) const {
+        return id < BufferCount && pending_[id];
+    }
+
+    uint32_t count() const { return count_; }
+    bool empty() const { return count_ == 0; }
+
+    void clear() {
+        for (uint32_t i = 0; i < BufferCount; ++i)
+            pending_[i] = false;
+        head_ = tail_ = count_ = 0;
+    }
+
+private:
+    RXPendingBuffer items_[BufferCount]{};
+    bool pending_[BufferCount]{};
+    uint32_t head_ = 0;
+    uint32_t tail_ = 0;
+    uint32_t count_ = 0;
+};
+
 } // namespace Ath10k
