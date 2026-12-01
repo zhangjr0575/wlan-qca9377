@@ -45,6 +45,7 @@
 #include "hw/Ath10kWmiConnect.hpp"   // M1-d：连接命令 + HTT TX 描述符
 #include "hw/Ath10kPolicy.hpp"      // TX/队列/索引的纯逻辑（可离线自测）
 #include "hw/Ath10kHtt.hpp"
+#include "Ath10kRxOwnership.hpp"
 #include "hw/Ath10kPsk.hpp"    // M1d87：自测连接用的 PBKDF2-SHA1
 // payload 声明（仅类型；14 MB 的二进制数组只在 Ath10kHal.cpp 中编译一次）
 #include "payload/Ath10kPayloadProfile.hpp"
@@ -618,7 +619,8 @@ public:
     Ath10kDMABuffer httTxBuffer;           // HTT 命令缓冲（64 B）
     Ath10kDMABuffer httRxIndex;            // 写索引环（8 B）
     Ath10kDMABuffer httRxRing;             // 描述符环（2048 × 4 B）
-    Ath10kDMABuffer httRxPool;             // 接收缓冲池（1023 × 2048 B）
+    Ath10kDMABuffer httRxPool;
+    Ath10k::RXBufferOwnership<1023> httRxOwnership;             // 接收缓冲池（1023 × 2048 B）
     bool   httSetupOk;
     UInt32 httSetupStage;                  // 0 未开始，1 VERSION_REQ，2 RING_CFG，3 AGGR_CFG
     const char *httSetupStatus;
@@ -715,7 +717,9 @@ public:
     UInt32 rxIndications, rxMpdus, rxDelivered, rxDropped;
     UInt32 rxIndBad, rxNotDone, rxMode2Drops, rxLastStatus;
     UInt32 rxRingReposts;                  // RX 环重投递次数（vdev start 后）
-    UInt32 rxPaddrInds, rxPaddrMpdus;      // 0x12 指示/MPDU 计数
+    UInt32 rxPaddrInds, rxPaddrMpdus;
+    UInt32 rxPaddrOwnershipErrors, rxPaddrNotDone, rxPaddrRecycled;
+    UInt32 rxPaddrRecycleFailures;      // 0x12 指示/MPDU 计数
     UInt32 lastScanRoundEndTick;           // 上一轮扫描结束时的 tick
     UInt32 fastScanCompletions;            // 用现有结果直接完成的请求数（诊断）
     UInt32 scanNodeClears;                  // 历史计数（M1d52 起不再清节点，恒为 0）
