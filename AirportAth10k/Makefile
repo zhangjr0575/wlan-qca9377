@@ -209,7 +209,7 @@ check: tests kext probe bootprobe v2 check-production
 	sh scripts/check-io80211-abi.sh __MAC_14_0
 	sh scripts/check-io80211-abi.sh __MAC_15_2
 
-$(TEST_BIN): $(TEST_SRC) src/common/Ath10kTypes.hpp src/core/Ath10kScanCache.hpp src/core/Ath10kWmiCodec.hpp
+$(TEST_BIN): $(TEST_SRC) src/common/Ath10kTypes.hpp src/core/Ath10kScanCache.hpp src/core/Ath10kWmiCodec.hpp refport/itlwm/itlwm/hal_ath10k/Ath10kRxOwnership.hpp
 	@mkdir -p $(dir $@)
 	$(CXX) -std=c++17 -O2 -g $(WARNINGS) -I$(PROJ_ROOT)/src/common -I$(PROJ_ROOT)/src/core -I$(PROJ_ROOT)/src/hal -I$(PROJ_ROOT)/src/firmware -I$(PROJ_ROOT)/src/m3 -I$(PROJ_ROOT)/src/m3/port/include -I$(PROJ_ROOT)/src/m3/port/shared -I$(PROJ_ROOT)/src/airport/wcl -I$(PROJ_ROOT)/refport/itlwm/itlwm/hal_ath10k \
 	    $(TEST_SRC) -o $@
