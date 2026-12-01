@@ -10251,10 +10251,7 @@ serviceOneRxPaddr(UInt32 id, UInt32 status)
 
     bool delivered = false;
     if (status == 1) {
-        if (!(Ath10k::wmiReadLE32(buf + 4) & 0x80000000u)) {
-            ++rxNotDone;
-        } else {
-            const UInt32 length = Ath10k::wmiReadLE32(buf + 24) & 0x3fffu;
+        const UInt32 length = Ath10k::wmiReadLE32(buf + 24) & 0x3fffu;
             const UInt32 mode = (Ath10k::wmiReadLE32(buf + 32) >> 8) & 3u;
             const UInt8 *frame = buf + 300;
             if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - 300) {
@@ -10294,7 +10291,6 @@ serviceOneRxPaddr(UInt32 id, UInt32 status)
             } else {
                 ++rxDropped;
             }
-        }
     } else {
         ++rxDropped;
     }
