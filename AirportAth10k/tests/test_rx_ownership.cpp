@@ -60,4 +60,36 @@ void testRxOwnership() {
     CHECK_EQ(owners.hostOwnedCount(), 0u);
     CHECK(owners.isFirmwareOwned(1));
     CHECK(owners.isFirmwareOwned(6));
+
+    // Deferred PADDR retry queue is bounded, FIFO, and rejects duplicate IDs.
+    Ath10k::RXPendingQueue<3> pending;
+    CHECK(pending.empty());
+    CHECK(pending.push(1, 1));
+    CHECK(pending.push(2, 8));
+    CHECK(pending.push(0, 1));
+    CHECK_EQ(pending.count(), 3u);
+    CHECK(!pending.push(1, 1));
+    CHECK(!pending.push(3, 1));
+    Ath10k::RXPendingBuffer item{};
+    CHECK(pending.pop(item));
+    CHECK_EQ(item.id, 1u);
+    CHECK_EQ(item.status, 1u);
+    CHECK(!pending.contains(1));
+    CHECK(pending.push(1, 8)); // wrapped tail
+    CHECK(pending.pop(item));
+    CHECK_EQ(item.id, 2u);
+    CHECK_EQ(item.status, 8u);
+    CHECK(pending.pop(item));
+    CHECK_EQ(item.id, 0u);
+    CHECK(pending.pop(item));
+    CHECK_EQ(item.id, 1u);
+    CHECK_EQ(item.status, 8u);
+    CHECK(!pending.pop(item));
+    CHECK(pending.empty());
+    CHECK(!pending.push(3, 1));
+
+    CHECK(pending.push(2, 1));
+    pending.clear();
+    CHECK(pending.empty());
+    CHECK(!pending.contains(2));
 }
