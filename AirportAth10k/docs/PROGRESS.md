@@ -1126,3 +1126,7 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   append，不是 Linux 式 bounded batch refill；PADDR fragment/chained buffer 与
   A-MSDU 语义仍待单独实现。故不得启用 recycle 实验开关或据此宣称持续 RX 已通。
 - 详细记录：[RX ownership review](RX_OWNERSHIP_2026-12-01.md)。
+
+- 后续将 PADDR indication 内的 RX pool DMA 同步收敛为每批一次，避免同一批
+  多 buffer 对整池重复执行 `syncFromDevice()`；同步失败时整批继续归 host，
+  新增 `ath10k-rx-paddr-pool-sync-failures` 观测值。
