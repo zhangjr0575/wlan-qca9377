@@ -2987,9 +2987,6 @@ htcRuntimePump(bool &hasPacket)
         return false;
     }
     const UInt32 bytes = desc->nbytes;
-    if (!bytes)
-        return true;
-
     if (desc->address != static_cast<UInt32>(htcCtrlRxBuffer.dmaAddress()) ||
         bytes > htcCtrlRxBuffer.length()) {
         runtimeRxPoisoned = true;
@@ -2997,6 +2994,8 @@ htcRuntimePump(bool &hasPacket)
         wmiEventStatus = "ce1-descriptor-invalid";
         return false;
     }
+    if (!bytes)
+        return true;
     if (!htcCtrlRxBuffer.syncFromDevice()) {
         runtimeRxPoisoned = true;
         runtimeRxArmed = false;
@@ -3117,14 +3116,21 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
 
     Ath10k::CESnapshot txBefore{};
     Ath10k::CESnapshot rxBefore{};
-    if (!Ath10k::readCESnapshot(regs, kTxCE, txBefore) ||
-        !Ath10k::readCESnapshot(regs, kRxCE, rxBefore) ||
-        !validateBMIPipeStructure(kTxCE, txBefore) ||
-        !validateBMIPipeStructure(kRxCE, rxBefore) ||
-        txBefore.srcWriteIndex >= txEntries || txBefore.currentSrcRead >= txEntries ||
-        txBefore.srcWriteIndex != txBefore.currentSrcRead ||
-        rxBefore.dstWriteIndex != runtimeRxNext) {
-        IOLog("Ath10kHal: HTC ctrl ERROR ring state invalid\n");
+    const bool txSnapshotOk = Ath10k::readCESnapshot(regs, kTxCE, txBefore);
+    const bool rxSnapshotOk = Ath10k::readCESnapshot(regs, kRxCE, rxBefore);
+    const bool txStructureOk = txSnapshotOk && validateBMIPipeStructure(kTxCE, txBefore);
+    const bool rxStructureOk = rxSnapshotOk && validateBMIPipeStructure(kRxCE, rxBefore);
+    if (!rxSnapshotOk || !rxStructureOk ||
+        (rxSnapshotOk && rxBefore.dstWriteIndex != runtimeRxNext)) {
+        runtimeRxPoisoned = true;
+        runtimeRxArmed = false;
+        IOLog("Ath10kHal: HTC ctrl ERROR CE1 ring state invalid; RX poisoned\n");
+        return false;
+    }
+    if (!txStructureOk || txBefore.srcWriteIndex >= txEntries ||
+        txBefore.currentSrcRead >= txEntries ||
+        txBefore.srcWriteIndex != txBefore.currentSrcRead) {
+        IOLog("Ath10kHal: HTC ctrl ERROR CE0 ring state invalid\n");
         return false;
     }
 
@@ -9256,6 +9262,7 @@ publishHardwareProperties()
     publishNumber(service, "ath10k-firmware-crash", firmwareCrash ? 1 : 0);
     publishNumber(service, "ath10k-ce1-runtime-armed", runtimeRxArmed ? 1 : 0);
     publishNumber(service, "ath10k-ce1-runtime-poisoned", runtimeRxPoisoned ? 1 : 0);
+    publishNumber(service, "ath10k-htc-control-tx-poisoned", htcControlTxPoisoned ? 1 : 0);
 
 
     // WMI 事件原始前缀（最多 48 字节的十六进制串）——解析失败时唯一的调试依据
