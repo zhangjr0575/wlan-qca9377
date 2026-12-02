@@ -108,6 +108,7 @@ private:
 
 struct RXPaddrHeader {
     uint16_t count = 0;
+    bool offload = false;
     bool fragment = false;
 };
 
@@ -142,6 +143,8 @@ inline bool parseRXPaddrHeader(const uint8_t *frame, uint32_t bytes,
     if (!count || count > 64 || 16u + 8u * count > bytes)
         return false;
     out.count = static_cast<uint16_t>(count);
+    // HTT_RX_IN_ORD_IND_INFO_OFFLOAD_MASK / FRAG_MASK.
+    out.offload = (frame[9] & 0x20u) != 0;
     out.fragment = (frame[9] & 0x40u) != 0;
     return true;
 }
