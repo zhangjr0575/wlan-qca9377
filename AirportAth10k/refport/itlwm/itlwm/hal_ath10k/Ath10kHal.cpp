@@ -10324,9 +10324,9 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
     if (status == 1) {
         const UInt32 length = msduLength;
         const UInt32 mode = (Ath10k::wmiReadLE32(buf + 32) >> 8) & 3u;
-        const UInt8 *frame = buf + 300;
+        const UInt8 *frame = buf + Ath10k::kHTTRxPayloadOffset;
         if (Ath10k::rxPayloadWindowValid(
-                length, 300, Ath10k::kHTTRxBufferBytes, 24)) {
+                length, Ath10k::kHTTRxPayloadOffset, Ath10k::kHTTRxBufferBytes, 24)) {
             if (mode == 1) {
                 if (ath10kIsEapolDataFrame(frame, length)) {
                     ++rxEapolSeen;
@@ -10439,8 +10439,8 @@ serviceOneRxMpdu(UInt32 status)
         } else {
             const UInt32 length = Ath10k::wmiReadLE32(buf + 24) & 0x3fffu;
             const UInt32 mode = (Ath10k::wmiReadLE32(buf + 32) >> 8) & 3u;
-            const UInt8 *frame = buf + 300;
-            if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - 300) {
+            const UInt8 *frame = buf + Ath10k::kHTTRxPayloadOffset;
+            if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - Ath10k::kHTTRxPayloadOffset) {
                 if (mode == 1) {
                     // 原生 802.11 帧：直接交给 net80211（它会解封装后 if_input）
                     delivered = deliverRx80211Frame(frame, length);
