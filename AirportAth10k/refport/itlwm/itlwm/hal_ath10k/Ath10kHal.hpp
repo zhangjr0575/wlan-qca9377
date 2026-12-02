@@ -306,8 +306,8 @@ private:
     void serviceOneRxMpdu(UInt32 status);
     // M1-d3：固件实际用的是 explicit paddr 模式（HTT 0x12），按地址 id 投递
     void serviceHttRxPaddr(const UInt8 *f, UInt32 bytes);
-    void serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength);
-    bool queueRxPaddrRetry(UInt32 id, UInt32 status, UInt32 msduLength);
+    bool serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength);
+    
     void retryPendingRxPaddr();
     bool deliverRx80211Frame(const UInt8 *frame, UInt32 length);
     bool deliverRxEthernetFrame(const UInt8 *frame, UInt32 length);
@@ -623,7 +623,7 @@ public:
     Ath10kDMABuffer httRxRing;             // 描述符环（2048 × 4 B）
     Ath10kDMABuffer httRxPool;
     Ath10k::RXBufferOwnership<1023> httRxOwnership;
-    Ath10k::RXPendingQueue<1023> rxPaddrPending;
+    Ath10k::RXOrderedQueue<1023> rxPaddrOrdered;
     bool   httSetupOk;
     UInt32 httSetupStage;                  // 0 未开始，1 VERSION_REQ，2 RING_CFG，3 AGGR_CFG
     const char *httSetupStatus;
