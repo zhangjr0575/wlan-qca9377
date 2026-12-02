@@ -11909,9 +11909,13 @@ attach(IOPCIDevice *device)
         int arg = 1;
         if (PE_parse_boot_argn("ath10k_auth_before_up", &arg, sizeof(arg)))
             joinAuthorizeBeforeUp = (arg != 0);
+        // RX_RING_CFG repost after VDEV_UP is known to trigger a firmware
+        // assertion on the observed M1d43 path. Keep the experimental boot arg
+        // ignored until a documented firmware-safe quiesce/reset sequence exists.
         arg = 0;
-        if (PE_parse_boot_argn("ath10k_rxcfg_on_up", &arg, sizeof(arg)))
-            joinRxCfgOnUp = (arg != 0);
+        if (PE_parse_boot_argn("ath10k_rxcfg_on_up", &arg, sizeof(arg)) && arg != 0)
+            IOLog("Ath10kHal: ignoring unsafe ath10k_rxcfg_on_up=1; RX ring stays configured\n");
+        joinRxCfgOnUp = false;
         arg = 1;
         if (PE_parse_boot_argn("ath10k_peerassoc_refresh", &arg, sizeof(arg)))
             joinPeerAssocRefresh = (arg != 0);
