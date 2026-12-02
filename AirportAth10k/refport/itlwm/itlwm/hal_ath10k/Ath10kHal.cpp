@@ -8978,6 +8978,7 @@ publishHardwareProperties()
 
     // M0.1c-3 CE7 诊断通道
     publishNumber(service, "ath10k-ce7-ok", ceDiagOk ? 1 : 0);
+    publishNumber(service, "ath10k-ce7-poisoned", ceDiagPoisoned ? 1 : 0);
     publishNumber(service, "ath10k-ce7-transactions", ceDiagTransactions);
     publishHex32(service, "ath10k-ce7-core-ctrl", ceDiagCoreCtrl);
     publishHex32(service, "ath10k-pcie-state-addr", ceDiagPCIeStateAddress);
@@ -11428,6 +11429,7 @@ attach(IOPCIDevice *device)
     postWarmChipId = 0xffffffffu;
     chipStableAfterWarm = false;
     ceDiagOk = false;
+    ceDiagPoisoned = false;
     ceDiagCoreCtrl = 0xffffffffu;
     ceDiagPCIeStateAddress  = 0xffffffffu;
     ceDiagPipeCfgAddress    = 0xffffffffu;
