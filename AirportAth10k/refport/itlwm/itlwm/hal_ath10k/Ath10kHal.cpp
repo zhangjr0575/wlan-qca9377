@@ -1427,8 +1427,11 @@ bmiExchange(const void *request, UInt32 requestLength,
     }
 
 
-    if (!request || requestLength == 0 || !response || responseLength == 0) {
-        IOLog("Ath10kHal: BMI ERROR invalid request/response\n");
+    if (!request || requestLength == 0 || !response || responseLength == 0 ||
+        requestLength > Ath10k::kBMIMaxDataSize ||
+        responseLength > Ath10k::kBMIResponseBufferSize) {
+        IOLog("Ath10kHal: BMI ERROR invalid request/response sizes req=%u resp=%u\n",
+              requestLength, responseLength);
         return false;
     }
     if (!cePipesProgrammed || !cpuWoken) {
@@ -1672,6 +1675,10 @@ bmiSendOnly(const void *request, UInt32 requestLength)
     if (!request || requestLength < sizeof(UInt32) ||
         requestLength > Ath10k::kBMIMaxDataSize) {
         IOLog("Ath10kHal: BMI TX-only ERROR invalid request\n");
+        return false;
+    }
+    if (ceDiagPoisoned) {
+        IOLog("Ath10kHal: BMI TX-only BLOCKED (CE7 diagnostic ring poisoned)\n");
         return false;
     }
     if (!bmiOk || !bmiPrereqOk || !cePipesProgrammed || !cpuWoken) {
