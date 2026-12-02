@@ -2844,6 +2844,7 @@ armRuntimeRx()
 
     // Any failure after descriptor mutation requires a target reset before retry.
     runtimeRxPoisoned = true;
+    runtimeRxArmed = false;
     bzero(htcCtrlRxBuffer.virtualAddress(),
           static_cast<size_t>(htcCtrlRxBuffer.length()));
     if (!htcCtrlRxBuffer.syncForDevice())
@@ -2895,12 +2896,12 @@ htcRuntimeRepostRx()
         ++rxRepostFailures;
         return false;
     }
-    // 固件可能在我们补缓冲之前又多写了几条（或 vdev_up 期间重置了索引）。
-    // 旧实现只要 dstWriteIndex != runtimeRxNext 就永久放弃补缓冲，直接让
-    // 整个 RX（含 0x12 数据指示）停摆。这里改成以固件视图为准重新挂载。
+    // CE1 producer/consumer indices must match the host's single outstanding
+    // descriptor. A mismatch is not safely recoverable by re-arming another slot.
     if (snap.dstWriteIndex != runtimeRxNext || snap.currentDstRead >= entries) {
         ++rxRepostResyncs;
         runtimeRxPoisoned = true;
+        runtimeRxArmed = false;
         IOLog("Ath10kHal: runtime RX index mismatch; CE1 poisoned, reset required\\n");
         return false;
     }
@@ -2918,6 +2919,7 @@ htcRuntimeRepostRx()
     const UInt32 next = Ath10k::ceRingNext(slot, entries);
     // Keep poisoned until descriptor/data sync and producer-index readback pass.
     runtimeRxPoisoned = true;
+    runtimeRxArmed = false;
     bzero(old, sizeof(*old));
     auto *desc = &ring[slot];
     bzero(desc, sizeof(*desc));
