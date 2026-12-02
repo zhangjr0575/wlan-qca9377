@@ -461,3 +461,26 @@ A source-level audit of the production HAL established the following facts:
 - Ethernet-II members remain candidates for per-MSDU BSD input only after the
   complete group has passed validation. No production grouping or recycling
   was enabled in this change.
+
+
+## Ordered PADDR work-queue primitive (2026-12-02)
+
+- Added allocation-free `RXOrderedQueue<BufferCount>` as the next production
+  integration seam. Unlike the legacy retry-only queue, it accepts a complete
+  PADDR batch atomically, rejects duplicate IDs/capacity overflow without
+  partially enqueuing, and exposes a non-destructive head peek.
+- The only removal operation is `commitHead(expected)`. A caller cannot
+  commit a later entry while an earlier descriptor is still pending; the head
+  remains visible across repeated peeks until its exact ID/status/length tuple
+  is committed.
+- Host tests now cover FIFO order, head blocking, wrong-head commit rejection,
+  queue-empty behavior, wraparound, batch duplicate rejection, capacity
+  overflow, and reset.
+- This is deliberately a helper-only change. `Ath10kHal` still uses the old
+  split immediate/pending paths; the new queue is not yet wired into production.
+  The next integration must preflight/atomically enqueue all returned IDs
+  before changing ownership, then drain only the head. If capacity or validation
+  fails after firmware returned buffers, those IDs must remain host-owned and
+  quarantined rather than being silently lost or recycled.
+- Tests and the Sequoia production build have not been run in this environment.
+  RX recycle remains disabled; Native Wi-Fi A-MSDU delivery remains fail-closed.
