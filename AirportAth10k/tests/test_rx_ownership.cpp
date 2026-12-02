@@ -406,7 +406,7 @@ void testRxOwnership() {
     ringFail.failRingSync = true;
     uint32_t producer = 7;
     CHECK((!Ath10k::publishRXRefillBatch<8, 3>(
-        refill, refillOwners, ringFail, producer, 8))));
+        refill, refillOwners, ringFail, producer, 8)));
     CHECK_EQ(ringFail.ringSyncCount, 1u);
     CHECK_EQ(ringFail.indexWriteCount, 0u);
     CHECK_EQ(refill.count(), 5u);
@@ -418,7 +418,7 @@ void testRxOwnership() {
     FakeRXRefillPublisher indexFail;
     indexFail.failIndexSync = true;
     CHECK((!Ath10k::publishRXRefillBatch<8, 2>(
-        refill, refillOwners, indexFail, producer, 8))));
+        refill, refillOwners, indexFail, producer, 8)));
     CHECK_EQ(indexFail.ringSyncCount, 1u);
     CHECK_EQ(indexFail.indexSyncCount, 1u);
     CHECK_EQ(indexFail.visibleIndex, 0u);
@@ -443,7 +443,7 @@ void testRxOwnership() {
     CHECK(uncertainQueue.push(1));
     uint32_t uncertainProducer = 0;
     CHECK((!Ath10k::publishRXRefillBatch<2, 2>(
-        uncertainQueue, uncertainOwners, uncertain, uncertainProducer, 8))));
+        uncertainQueue, uncertainOwners, uncertain, uncertainProducer, 8)));
     CHECK(uncertainQueue.poisoned());
     CHECK_EQ(uncertainQueue.count(), 2u);
     CHECK_EQ(uncertainQueue.peekBatch(peeked, 2), 0u);
