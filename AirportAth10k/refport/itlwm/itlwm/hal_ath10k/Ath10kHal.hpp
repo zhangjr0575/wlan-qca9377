@@ -720,7 +720,7 @@ public:
     UInt32 rxIndications, rxMpdus, rxDelivered, rxDropped;
     UInt32 rxIndBad, rxNotDone, rxMode2Drops, rxLastStatus;
     UInt32 rxRingReposts;                  // RX 环重投递次数（vdev start 后）
-    UInt32 rxPaddrInds, rxPaddrMpdus;                            // HTT 0x12 indications / buffers
+    UInt32 rxPaddrInds, rxPaddrMsdus;                            // HTT 0x12 indications / MSDU entries
     UInt32 rxPaddrFragmentInds;             // in-order PADDR frag metadata bit
     UInt32 rxPaddrOffloadInds, rxPaddrOffloadDrops; // unsupported offload indications / entries
     UInt32 rxFragIndications, rxFragUnsupportedDrops; // legacy HTT RX_FRAG_IND (0x0a)
