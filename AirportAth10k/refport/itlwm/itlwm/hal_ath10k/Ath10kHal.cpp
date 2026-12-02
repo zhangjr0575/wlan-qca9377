@@ -1204,6 +1204,11 @@ bool Ath10kHal::
 runCE7InitConfig()
 {
     initConfigOk = false;
+    if (ceDiagPoisoned) {
+        IOLog("Ath10kHal: init_config BLOCKED (CE7 diagnostic ring poisoned)\n");
+        return false;
+    }
+
     initConfigOrigFlags = initConfigNewFlags = 0xffffffffu;
     initConfigOrigEarlyAlloc = initConfigNewEarlyAlloc = 0xffffffffu;
     initConfigOrigFlag2 = initConfigNewFlag2 = 0xffffffffu;
@@ -1356,6 +1361,11 @@ bool Ath10kHal::
 wakeTargetCPUForBMI()
 {
     cpuWoken = false;
+    if (ceDiagPoisoned) {
+        IOLog("Ath10kHal: wake CPU BLOCKED (CE7 diagnostic ring poisoned)\n");
+        return false;
+    }
+
     coreCtrlBeforeWake = coreCtrlAfterWake = 0xffffffffu;
 
     const UInt32 addr = Ath10k::socCoreOffset(Ath10k::kQca6174RegisterLayout,
@@ -1573,6 +1583,11 @@ bmiExchange(const void *request, UInt32 requestLength,
     }
 
     bmiTransferUncertain = false;
+    if (ceDiagPoisoned) {
+        IOLog("Ath10kHal: BMI BLOCKED (CE7 diagnostic ring poisoned)\n");
+        return false;
+    }
+
 
     if (completedBytes > responseLength) {
         IOLog("Ath10kHal: BMI ERROR response %u > buffer %u\n", completedBytes, responseLength);
