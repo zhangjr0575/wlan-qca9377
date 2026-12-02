@@ -1422,3 +1422,21 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   不再在 worker 每次处理/重试队首时递增。队首因 descriptor DONE 尚未可见而多次重试，
   不会再虚增 MSDU 计数。
 - 该变更只修正诊断计数，不改变队列、DMA 同步、ownership 或数据交付行为；尚未执行本机编译。
+
+
+## RX ring reset / DMA sync safety audit (2026-12-02)
+
+- 检查 `Ath10kDMABuffer::syncFromDevice()/syncForDevice()` 与仓库内的
+  `IODMACommand.h` 契约：`synchronize(kIODirectionIn/Out)` 只说明在原始
+  IOMemoryDescriptor 与 DMA command/bounce buffer 之间同步数据；API没有承诺
+  失败时“设备一定未观察到写入”，也没有提供 firmware DMA quiesce/barrier。
+  因此返回 bool 不能用于推导可安全回滚的 producer index。RX pool sync 失败
+  继续保留队列和 host ownership；RX recycle 继续禁用。
+- 复核 `repostHttRxRing()` 的调用点：它只由 VDEV_UP 后的实验分支触发，代码已有
+  M1d43 固件 assertion 观测记录；该路径会重写整环、重置索引并再次提交
+  RX_RING_CFG，不能把“命令提交成功”误当成固件已静默旧 DMA 的证明。
+- 已忽略 `ath10k_rxcfg_on_up=1`，并在用户尝试启用时输出提示；默认保留 VDEV_UP
+  前配置的 RX ring，不再允许 boot-arg 重走已知触发 assertion 的实验路径。
+- 这是一项安全熔断，不是 reset/recovery 实现。真正恢复仍需先证明固件停止
+  DMA/旧 ring 不再被访问，再完成新 ring 配置和 ownership generation 切换。
+  本次未执行本机编译或硬件验证。
