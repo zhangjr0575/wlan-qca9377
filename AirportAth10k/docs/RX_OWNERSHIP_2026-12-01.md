@@ -97,3 +97,65 @@ validate PADDR fragment ownership, and prove the queue behavior under reentrant
 EAPOL/key installation. Then run the repository's full host checks and the
 Sequoia production build on the Mac development machine before any controlled
 USB-EFI test.
+
+## Bounded refill implementation design (2026-12-02)
+
+A source review of the current `serviceOneRxPaddr()` confirms that the opt-in
+recycle path still performs one ring DMA sync and one index DMA sync per
+buffer. It also writes the ring entry before the index update, which is the
+right publication order for a single buffer but does not provide an efficient
+or easily auditable batch transaction. Do not enable this path.
+
+The next implementation should split RX buffer handling into three distinct
+states/queues:
+
+1. **Returned / awaiting DONE**: the existing `RXPendingQueue` continues to
+   hold IDs whose descriptor DONE bit was not visible or whose pool sync
+   failed. These IDs remain host-owned and must never be placed in the refill
+   queue until DONE and CPU-side processing have completed.
+2. **Processed / awaiting refill**: after the complete CPU-side frame read and
+   all synchronous delivery/defer-copy work has finished, enqueue the ID in a
+   second fixed-capacity FIFO. Enqueueing does not change ownership.
+3. **Firmware-owned**: only after a complete refill batch has been published
+   successfully may ownership transition back to firmware.
+
+The refill worker must run only under the existing serialized WMI pump owner;
+it must not create a second thread or perform DMA work from a net80211 callback.
+Each invocation is bounded (initial target: at most 32 buffers) and uses this
+transaction:
+
+- Select up to the batch limit from the processed FIFO without removing them.
+- Verify every ID is in range, host-owned, unique in the batch, and that the
+  target ring slots are available. Do not partially publish malformed batches.
+- Write all DMA addresses into consecutive ring slots in producer order.
+- Synchronize the ring exactly once. On failure, leave the FIFO and ownership
+  unchanged.
+- Write the new producer index and synchronize the index exactly once. On
+  failure, leave ownership host-side and do not advance the software producer
+  index; the ring contents may be rewritten on retry because the firmware was
+  not notified by a successfully synchronized index.
+- Only after both DMA sync operations succeed, commit the FIFO removal,
+  transition every ID to firmware-owned, and advance the software producer
+  index as one logical commit.
+- Keep the feature disabled until the above transaction is covered by tests
+  and real-device validation. If the DMA API cannot guarantee that a failed
+  index sync means the device cannot observe the new index, the implementation
+  must use a stronger rollback/quiesce protocol rather than assuming retry is
+  safe.
+
+Required host tests: bounded batch size; FIFO order and wrap; duplicate and
+out-of-range rejection; all-or-nothing ownership changes; ring-sync failure;
+index-sync failure; retry after either failure; ring wrap; queue capacity;
+reset while pending; and reentrant enqueue attempts being rejected or safely
+serialized. Add a fake DMA publisher so the tests can assert exactly one ring
+sync and one index sync per successful batch and zero ownership transfers on
+failure.
+
+Required target validation before enabling recycle: full `make check`,
+`make check-refs`, Sequoia Xcode Release/x86_64 build, then controlled USB-EFI
+testing with the feature still off by default. Only after confirming PADDR
+fragment/chained-buffer semantics and EAPOL/key-install reentrancy should a
+separate opt-in test build enable bounded refill. Sustained bidirectional
+traffic, DHCP/ARP, and a long-duration run are acceptance gates; a successful
+compile or ownership unit test alone is not RX validation.
+
