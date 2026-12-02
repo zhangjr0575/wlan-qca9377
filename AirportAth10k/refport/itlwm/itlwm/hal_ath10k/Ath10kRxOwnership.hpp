@@ -131,6 +131,11 @@ inline bool rxPayloadWindowValid(uint32_t payloadLength,
            payloadLength <= bufferBytes - payloadOffset;
 }
 
+inline bool rxPaddrEntryDiscarded(bool indicationOffload,
+                                  uint8_t firmwareDescriptor) {
+    return indicationOffload || (firmwareDescriptor & 0x01u) != 0;
+}
+
 // Explicit PADDR indication header parser. The fragment bit belongs to the
 // indication header (byte 9), while discard is carried per address entry.
 inline bool parseRXPaddrHeader(const uint8_t *frame, uint32_t bytes,
