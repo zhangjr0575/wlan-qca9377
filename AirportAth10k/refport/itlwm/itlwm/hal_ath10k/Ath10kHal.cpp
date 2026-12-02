@@ -2910,6 +2910,8 @@ htcRuntimeRepostRx()
         ceDstRings[kRxCE].virtualAddress());
     auto *old = &ring[runtimeRxSlot];
     if (!old->nbytes || old->address != static_cast<UInt32>(htcCtrlRxBuffer.dmaAddress())) {
+        runtimeRxPoisoned = true;
+        runtimeRxArmed = false;
         IOLog("Ath10kHal: runtime RX repost ERROR old descriptor nbytes=%u addr=0x%08x\n",
               old->nbytes, old->address);
         return false;
