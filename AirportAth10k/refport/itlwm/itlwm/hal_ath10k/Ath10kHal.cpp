@@ -10509,10 +10509,9 @@ deliverRxEthernetFrame(const UInt8 *frame, UInt32 length)
         return false;
     }
     bcopy(frame, dst, length);
-    // 固件可能保留 FCS；以太网输入前去掉 4 字节尾。
-    if (length >= 18 && mbuf_pkthdr_len(m) >= 18) {
-        // 仅当长度明显包含 FCS 时裁剪（QCA RX 描述符通常已去掉）。
-    }
+    // Do not blindly trim four bytes here. The HTT Ethernet-II decap path
+    // delivers the Ethernet frame as-is; RAW decap is the path that carries
+    // an FCS requiring removal, and this HAL currently rejects RAW mode.
     const UInt64 before = ifp->if_ipackets;
     struct mbuf_list ml;
     ml_init(&ml);
