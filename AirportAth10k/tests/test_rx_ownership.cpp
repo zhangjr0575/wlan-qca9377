@@ -81,6 +81,31 @@ void testRxPaddrHeader() {
     CHECK(!Ath10k::parseRXPaddrEntry(frame, sizeof(frame), 1, entry));
 }
 
+void testRxPaddrHeaderFlags() {
+    uint8_t frame[24]{};
+    frame[14] = 1;
+    frame[9] = 0x20;
+    Ath10k::RXPaddrHeader header{};
+    CHECK(Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
+    CHECK(header.offload);
+    CHECK(!header.fragment);
+
+    frame[9] = 0x40;
+    CHECK(Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
+    CHECK(!header.offload);
+    CHECK(header.fragment);
+
+    frame[9] = 0x60;
+    CHECK(Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
+    CHECK(header.offload);
+    CHECK(header.fragment);
+
+    frame[9] = 0;
+    CHECK(Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
+    CHECK(!header.offload);
+    CHECK(!header.fragment);
+}
+
 void testRxPayloadWindow() {
     constexpr uint32_t bufferBytes = 2048;
     constexpr uint32_t payloadOffset = 300;
@@ -298,4 +323,4 @@ void testRxOwnership() {
     CHECK(!refill.contains(3));
 }
 
-int main() { testRxPaddrHeader(); testRxPayloadWindow(); testRxOwnership(); return 0; }
+int main() { testRxPaddrHeader(); testRxPaddrHeaderFlags(); testRxPayloadWindow(); testRxOwnership(); return 0; }
