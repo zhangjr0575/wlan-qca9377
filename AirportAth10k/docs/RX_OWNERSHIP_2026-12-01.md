@@ -204,16 +204,22 @@ A source-level audit of the production HAL established the following facts:
   Linux ath10k reads the shared alloc index, appends addresses, and documents
   keeping the ring below half full to avoid replenishment overruns
   (see Linux drivers/net/wireless/ath/ath10k/htt_rx.c and htt.h).
-- The PADDR parser's format comment identifies indication header byte
-  f[9] bit 6 as the fragment flag. A pure parser now preserves this flag and
-  validates header/count/length bounds. Production HAL fails closed for an
-  indication marked fragmented: its buffers pass through DONE/ownership
-  processing but are treated as discard, never injected as independent
-  complete MPDUs. A diagnostic counter records these indications.
-- This is intentionally not full 802.11 fragment support; fragmented traffic is
-  dropped until fragment assembly and lifetime rules are implemented and
-  tested against ath10k's fragment-indication handler.
-
-Refill integration remains blocked until returned-buffer-to-ring-slot
-accounting, index publication visibility, and fragment/chained-buffer lifetime
-are all proven. RX recycle remains disabled.
+- The PADDR parser preserves the in-order indication's frag metadata bit
+  (f[9] bit 6) and validates header/count/length bounds. Linux ath10k's
+  ath10k_htt_rx_in_ord_ind() reads this bit for diagnostics, then continues
+  through the normal PADDR-pop/A-MSDU processing path; it does not equate this
+  bit with a standalone 802.11 fragment or discard the complete indication.
+  Production HAL therefore records the bit but applies discard only from each
+  PADDR entry's own flags. The frame still goes through the existing mode/DONE
+  checks and net80211 input path.
+- This bit is distinct from the separate HTT message type
+  HTT_T2H_MSG_TYPE_RX_FRAG_IND (0x0a). Linux has a dedicated handler for that
+  legacy message: it pops an implicit ring buffer, rejects chained/aggregated
+  or non-RAW data, adjusts crypto/FCS trailers, and passes the resulting
+  fragment upward. Our HAL previously misrouted 0x0a into the ordinary
+  RX_IND range parser; it now fails closed and counts the unsupported event
+  rather than interpreting an unrelated layout as an RX range list. Full
+  handling still requires implementing the dedicated buffer-pop/lifetime path.
+- Refill integration remains blocked until returned-buffer-to-ring-slot
+  accounting, index publication visibility, and fragment/chained-buffer
+  lifetime are all proven. RX recycle remains disabled.
