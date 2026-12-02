@@ -4574,6 +4574,15 @@ runConnectionBarrier()
 bool Ath10kHal::
 runHTTRxSetup()
 {
+    // RX_RING_CFG submission transfers the posted pool to firmware. There is no
+    // proven DMA-quiesce handshake here, so never rebuild/re-publish this ring
+    // from a second setup attempt while the previous firmware ownership may live.
+    if (httSetupStage >= 2) {
+        httSetupStatus = "htt-ringcfg-already-attempted";
+        IOLog("Ath10kHal: HTT RX setup BLOCKED: RX_RING_CFG already attempted\n");
+        return false;
+    }
+
     httSetupOk = false;
     httSetupStage = 0;
     httSetupStatus = "not-run";
@@ -4675,12 +4684,14 @@ runHTTRxSetup()
         httSetupStatus = "htt-ringcfg-build";
         return false;
     }
+    // Latch before submit: a failed return may still be ambiguous about whether
+    // the command reached firmware. Do not retry by rewriting DMA-visible state.
+    httSetupStage = 2;
     if (!httSubmitCommand(bytes, 1200)) {
         httSetupStatus = "htt-ringcfg-submit";
         return false;
     }
-    httSetupStage = 2;
-    // RX_RING_CFG is now submitted successfully: firmware owns the posted pool.
+    // RX_RING_CFG was submitted: firmware may now own the posted pool.
     rxPaddrOrdered.clear();
     httRxOwnership.resetFirmwarePosted();
 
