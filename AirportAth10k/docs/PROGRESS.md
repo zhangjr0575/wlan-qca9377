@@ -1472,7 +1472,7 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 ## Detach worker ordering and firmware DMA teardown audit (2026-12-02)
 
 - 在 net80211 `ifdetach()` 之前增加 TX 与 join worker 的 `thread_call_cancel_wait()` / free；两类 worker 入口均检查 `shuttingDown`，避免协议栈拆除期间仍读取 `ic`、WMI 或 CE 状态。资源释放阶段保留原有空指针检查，因此不会重复释放 thread_call。
-- 对照 Linux `drivers/net/wireless/ath/ath10k/pci.c` 的 `ath10k_pci_hif_stop()`：其明确指出配置 HTT RX ring 后，阻止设备继续访问 host memory 的必要步骤是先 reset chip，再执行 buffer cleanup；QCA9377 的 `pci_soft_reset` 绑定到 `ath10k_pci_warm_reset()`。
+- 对照 Linux `drivers/net/wireless/ath/ath10k/pci.c` 的 `ath10k_pci_hif_stop()`：其明确指出配置 HTT RX ring 后，阻止设备继续访问 host memory 的必要步骤是先 reset chip，再执行 buffer cleanup。更精确地说，QCA9377 的 `pci_soft_reset` 为 NULL，`pci_hard_reset` 绑定到 `ath10k_pci_qca6174_chip_reset()`，该路径执行 cold reset、等待 target-init，再执行 warm reset。
 - 本项目已有 `warmResetTarget()`，复用了相近的 SI0 → CPU reset → CE reset → target-init 序列，但当前 `detach()` 尚未调用它；`releaseAll()` 仍会直接释放 HTT pool/ring/index 与 CE rings。仅停止 host worker 并不能证明 firmware 已停止 DMA。
 - 暂不把现有 warm-reset 函数直接塞入 detach：它会重新初始化 CE pipes 并等待 target-init，需先明确 reset 成功/失败时的状态、CE pipe teardown 顺序、host interrupt 屏蔽与失败时保留 DMA 的完整事务边界。贸然调用可能在 reset 不完整或 CE 仍引用 ring 时释放内存。
 - 下一步应实现独立的 teardown quiesce 事务：停止并同步 host workers/interrupts，执行 QCA9377 对应的芯片 soft reset，确认 reset 状态后禁用并读回 CE pipes；任一步失败都不释放 DMA/BAR 资源。此项是释放 DMA 前的关键安全门槛。
