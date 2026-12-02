@@ -336,3 +336,25 @@ A source-level audit of the production HAL established the following facts:
   do not affect the format extraction. Tests have been authored but not run.
 - This change does not implement A-MSDU grouping, SNAP/LLC conversion, or
   validate the firmware's runtime descriptor offset on physical hardware.
+
+
+## PADDR A-MSDU grouping finding (2026-12-02)
+
+- The normal Linux in-order PADDR path first builds a list of returned MSDUs,
+  then repeatedly calls `ath10k_htt_rx_extract_amsdu()`. That helper groups
+  list entries until the RX descriptor's `RX_MSDU_END_INFO0_LAST_MSDU` bit
+  is observed. A single indication may contain multiple A-MSDUs, and the
+  extraction loop handles them separately.
+- This is distinct from monitor-mode chained-buffer reconstruction:
+  `ath10k_htt_rx_handle_amsdu_mon_32()` uses each PADDR entry's `reserved`
+  byte as `last_frag` while consuming following PADDR addresses.
+- Therefore the PADDR entry `reserved` byte is not a general-purpose A-MSDU
+  boundary marker, and the indication-level `frag` bit is not a substitute
+  for `LAST_MSDU`. Correct normal-mode grouping requires locating and
+  validating the exact QCA9377 RX descriptor `msdu_end.info0` field and
+  retaining every member buffer until the complete group has been assembled.
+- The current HAL still dispatches individual PADDR entries independently;
+  A-MSDU correctness is consequently not yet established. Do not enable RX
+  recycle or claim full RX support until the descriptor offset, LAST_MSDU
+  parsing, multi-MSDU grouping, and group-wide ownership/error rollback are
+  implemented and tested.
