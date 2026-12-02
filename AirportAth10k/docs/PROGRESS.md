@@ -1414,3 +1414,11 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - Re-enable remains blocked on a proven index-visibility/quiesce contract,
   bounded production refill integration, and reset recovery. No local build,
   host tests, or hardware test has been run for this change.
+
+
+## PADDR diagnostic accounting (2026-12-02)
+
+- 修正 `rxPaddrMsdus` 计数位置：现在在合法 PADDR header 解析后按 indication 条目数累加，
+  不再在 worker 每次处理/重试队首时递增。队首因 descriptor DONE 尚未可见而多次重试，
+  不会再虚增 MSDU 计数。
+- 该变更只修正诊断计数，不改变队列、DMA 同步、ownership 或数据交付行为；尚未执行本机编译。
