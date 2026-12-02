@@ -526,8 +526,6 @@ initOneCopyEnginePipe(UInt32 ceId, const char *stage)
         return true;
 
     const UInt32 base = Ath10k::ceBaseAddress(ceId);
-    bool ok = true;
-
     if (cfg.srcEntries != 0) {
         if (!ceSrcRings[ceId].allocated())
             return false;
@@ -585,7 +583,7 @@ initOneCopyEnginePipe(UInt32 ceId, const char *stage)
 
     Ath10k::CESnapshot snap{};
     const bool readOk = Ath10k::readCESnapshot(regs, ceId, snap);
-    const bool verified = ok && readOk && verifyCopyEnginePipe(ceId, snap);
+    const bool verified = readOk && verifyCopyEnginePipe(ceId, snap);
 
     IOLog("Ath10kHal: CE%u init %s readback=%s src=%08x/%u dst=%08x/%u ctrl1=%08x idx=%u/%u,%u/%u role=%s\n",
           ceId, stage, verified ? "PASS" : "FAIL",
