@@ -10188,7 +10188,7 @@ serviceHttRxIndication(const UInt8 *f, UInt32 bytes)
 //   f+9    标志（bit6 = fragment）
 //   f+10   peer id
 //   f+14   地址条数
-//   f+16   起每 8 字节：[u32 addr][u16 len][u8 rssi?][u8 flags]，flags bit0 = discard
+//   f+16   起每 8 字节：[u32 addr][u16 msdu_len][u8 fw_desc][u8 reserved]；fw_desc bit0 = discard
 bool Ath10kHal::
 queueRxPaddrRetry(UInt32 id, UInt32 status)
 {
@@ -10274,20 +10274,20 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
     if (!httRxPool.syncFromDevice()) {
         ++rxPaddrPoolSyncFailures;
         for (UInt32 n = 0; n < count; ++n) {
-            const UInt8 flags = f[22 + 8 * n];
-            const UInt32 status = (flags & 0x01) ? 8u : 1u;
+            const UInt8 fwDesc = f[22 + 8 * n];
+            const UInt32 status = (fwDesc & 0x01) ? 8u : 1u;
             (void)queueRxPaddrRetry(ids[n], status);
         }
         return; // keep the batch host-owned and retry after a later pump.
     }
 
     for (UInt32 n = 0; n < count; ++n) {
-        const UInt8 flags = f[22 + 8 * n];
+        const UInt8 fwDesc = f[22 + 8 * n];
         // This is the in-order PADDR indication's frag metadata bit, not
         // the separate HTT RX_FRAG_IND message type. Linux ath10k records this
         // bit but still processes the returned PADDR list normally. Preserve
         // ordinary per-address discard handling and let net80211 inspect frames.
-        const UInt32 status = (flags & 0x01) ? 8u : 1u;
+        const UInt32 status = (fwDesc & 0x01) ? 8u : 1u;
         serviceOneRxPaddr(ids[n], status);
     }
 }
