@@ -111,6 +111,13 @@ struct RXPaddrHeader {
     bool fragment = false;
 };
 
+struct RXPaddrEntry {
+    uint32_t address = 0;
+    uint16_t msduLength = 0;
+    uint8_t firmwareDescriptor = 0;
+    uint8_t reserved = 0;
+};
+
 // Explicit PADDR indication header parser. The fragment bit belongs to the
 // indication header (byte 9), while discard is carried per address entry.
 inline bool parseRXPaddrHeader(const uint8_t *frame, uint32_t bytes,
@@ -127,9 +134,29 @@ inline bool parseRXPaddrHeader(const uint8_t *frame, uint32_t bytes,
     return true;
 }
 
+inline bool parseRXPaddrEntry(const uint8_t *frame, uint32_t bytes,
+                              uint32_t index, RXPaddrEntry &out) {
+    out = RXPaddrEntry{};
+    if (!frame || bytes < 16 || index >= 64)
+        return false;
+    const uint32_t offset = 16u + 8u * index;
+    if (offset > bytes || bytes - offset < 8u)
+        return false;
+    out.address = static_cast<uint32_t>(frame[offset]) |
+                   (static_cast<uint32_t>(frame[offset + 1]) << 8) |
+                   (static_cast<uint32_t>(frame[offset + 2]) << 16) |
+                   (static_cast<uint32_t>(frame[offset + 3]) << 24);
+    out.msduLength = static_cast<uint16_t>(frame[offset + 4]) |
+                     (static_cast<uint16_t>(frame[offset + 5]) << 8);
+    out.firmwareDescriptor = frame[offset + 6];
+    out.reserved = frame[offset + 7];
+    return true;
+}
+
 struct RXPendingBuffer {
     uint16_t id = 0;
     uint8_t status = 0;
+    uint16_t msduLength = 0;
 };
 
 // Fixed-size, allocation-free retry queue for buffers returned by PADDR before
@@ -139,11 +166,12 @@ class RXPendingQueue {
     static_assert(BufferCount > 0, "RX pending queue must not be empty");
 
 public:
-    bool push(uint32_t id, uint8_t status) {
+    bool push(uint32_t id, uint8_t status, uint16_t msduLength) {
         if (id >= BufferCount || count_ == BufferCount || pending_[id])
             return false;
         items_[tail_].id = static_cast<uint16_t>(id);
         items_[tail_].status = status;
+        items_[tail_].msduLength = msduLength;
         pending_[id] = true;
         tail_ = (tail_ + 1u) % BufferCount;
         ++count_;
