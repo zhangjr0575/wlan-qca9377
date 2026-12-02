@@ -1285,3 +1285,10 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   当前 HAL 对 RAW/未知 mode fail-closed，只交付 Native Wi-Fi 和 Ethernet；
   删除 Ethernet input 中无效的 FCS 空判断，未擅自增加裁剪。固件实际
   mode/payload 仍需 QCA9377 真机 descriptor 验证。
+
+- RX decap format审查：Linux `rx_desc.h` 明确区分 RAW(0)、Native Wi-Fi(1)、
+  Ethernet-II/DIX(2)、802.3 SNAP/LLC(3)。新增共享枚举/提取 helper，PADDR
+  路径显式交付 1/2，0/3 继续 fail-closed；新增 RAW 与 SNAP/LLC 独立丢弃计数。
+  SNAP/LLC 含 DA/SA/length + RFC1042 LLC/SNAP，不能原样当 Ethernet-II 交给
+  BSD `if_input`。新增四种格式映射单测（尚未执行）；固件实际 descriptor
+  偏移、A-MSDU 分组和 SNAP/LLC 转换仍待真机/完整协议验证。
