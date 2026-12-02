@@ -7538,6 +7538,7 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-ring-reposts", rxRingReposts);
     publishNumber(service, "ath10k-rx-paddr-inds", rxPaddrInds);
     publishNumber(service, "ath10k-rx-paddr-mpdus", rxPaddrMpdus);
+    publishNumber(service, "ath10k-rx-paddr-fragment-indications", rxPaddrFragmentInds);
     publishNumber(service, "ath10k-fast-scan-completions", fastScanCompletions);
     publishNumber(service, "ath10k-scan-node-clears", scanNodeClears);
     publishNumber(service, "ath10k-vdev-start-channel", lastVdevStartChannel);
@@ -10230,11 +10231,14 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
         return;
     }
 
-    const UInt32 count = Ath10k::htcReadLE16(f + 14);
-    if (!count || count > 64 || 16 + 8 * count > bytes) {
+    Ath10k::RXPaddrHeader indication{};
+    if (!Ath10k::parseRXPaddrHeader(f, bytes, indication)) {
         ++rxIndBad;
         return;
     }
+    const UInt32 count = indication.count;
+    if (indication.fragment)
+        ++rxPaddrFragmentInds;
 
     // Validate the whole indication before changing any ownership. Linux
     // ath10k removes each returned paddr from its live-buffer lookup; a stale
@@ -10269,7 +10273,7 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
         ++rxPaddrPoolSyncFailures;
         for (UInt32 n = 0; n < count; ++n) {
             const UInt8 flags = f[22 + 8 * n];
-            const UInt32 status = (flags & 0x01) ? 8u : 1u;
+            const UInt32 status = (indication.fragment || (flags & 0x01)) ? 8u : 1u;
             (void)queueRxPaddrRetry(ids[n], status);
         }
         return; // keep the batch host-owned and retry after a later pump.
@@ -10277,7 +10281,10 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
 
     for (UInt32 n = 0; n < count; ++n) {
         const UInt8 flags = f[22 + 8 * n];
-        const UInt32 status = (flags & 0x01) ? 8u : 1u;   // bit0 = discard
+        // Until fragment assembly is implemented, fail closed: never inject
+        // an individual fragment as a complete 802.11 MPDU. The buffer is still
+        // fully consumed by serviceOneRxPaddr and can be safely reposted later.
+        const UInt32 status = (indication.fragment || (flags & 0x01)) ? 8u : 1u;
         serviceOneRxPaddr(ids[n], status);
     }
 }
@@ -11507,6 +11514,7 @@ attach(IOPCIDevice *device)
     rxLastStatus = 0xffffffffu;
     rxRingReposts = 0;
     rxPaddrInds = rxPaddrMpdus = 0;
+    rxPaddrFragmentInds = 0;
     rxPaddrOwnershipErrors = rxPaddrNotDone = rxPaddrRecycled = 0;
     rxPaddrRecycleFailures = 0;
     rxPaddrPoolSyncFailures = 0;
