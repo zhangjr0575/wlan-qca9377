@@ -186,3 +186,35 @@ This deliberately does not pretend that the current IOKit DMA wrapper can
 produce `NotVisible`; any future production adapter must report
 `Uncertain` on an unqualified sync failure. The refill helper remains
 unintegrated and RX recycle remains disabled.
+
+## HTT ring accounting and PADDR fragment audit (2026-12-02)
+
+A source-level audit of the production HAL established the following facts:
+
+- The production ring has 2048 32-bit address entries. Initial setup posts
+  kHTTRxPosted = 1023 addresses and writes that value to word 0 of the
+  8-byte index DMA page. The software producer cursor is initialized to 1023.
+- The HAL currently writes and synchronizes only index-page word 0 when
+  publishing new buffers. Word 1 is exposed as a diagnostic property, but the
+  production path does not read it as a firmware consumer cursor.
+- Therefore a generic "free slots = producer minus consumer" calculation
+  cannot be implemented from the currently demonstrated HAL state. The
+  producer can only advance in response to buffers actually returned by the
+  firmware, and the refill worker must preserve the bounded fill-level policy.
+  Linux ath10k reads the shared alloc index, appends addresses, and documents
+  keeping the ring below half full to avoid replenishment overruns
+  (see Linux drivers/net/wireless/ath/ath10k/htt_rx.c and htt.h).
+- The current PADDR parser's own format comment identifies indication header
+  byte f[9] bit 6 as the fragment flag. The production parser currently
+  reads the count and per-address discard flags but does not branch on this
+  indication-level fragment flag. This is a distinct correctness gap from
+  ordinary per-buffer DONE/ownership handling: fragmented indications must
+  not be treated as ordinary complete MPDUs until the fragment indication
+  semantics and buffer lifetime are implemented.
+
+Consequently the next production step is not to add a guessed consumer-index
+check. It is to implement and test a small, explicit HTT PADDR header parser
+that preserves the fragment bit, then trace the fragment indication handling
+against the ath10k reference path. Refill integration remains blocked until
+the returned-buffer-to-ring-slot accounting and fragment/chained-buffer
+lifetime are both proven. RX recycle remains disabled.
