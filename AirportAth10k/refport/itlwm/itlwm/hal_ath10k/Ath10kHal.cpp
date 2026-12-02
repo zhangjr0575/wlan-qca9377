@@ -12166,6 +12166,10 @@ releaseAll()
         IOSimpleLockFree(wmiPumpStateLock);
         wmiPumpStateLock = nullptr;
     }
+    if (httRxIds) {
+        IODelete(httRxIds, UInt16, Ath10k::kHTTRingEntries);
+        httRxIds = nullptr;
+    }
     httRxPool.release();
     httRxRing.release();
     httRxIndex.release();
