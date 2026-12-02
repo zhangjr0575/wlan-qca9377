@@ -4664,7 +4664,7 @@ runHTTRxSetup()
     // returned slot to its pool buffer. Fail before VERSION/RX_RING_CFG traffic.
     if (!httRxIds) {
         httSetupStatus = "htt-rx-id-allocation";
-        IOLog("Ath10kHal: HTT RX setup BLOCKED: RX slot ID table allocation failed\\n");
+        IOLog("Ath10kHal: HTT RX setup BLOCKED: RX slot ID table allocation failed\n");
         return false;
     }
     httRxReadIdx = 0;
