@@ -484,3 +484,24 @@ A source-level audit of the production HAL established the following facts:
   quarantined rather than being silently lost or recycled.
 - Tests and the Sequoia production build have not been run in this environment.
   RX recycle remains disabled; Native Wi-Fi A-MSDU delivery remains fail-closed.
+
+
+## Production PADDR ordering integration (2026-12-02)
+
+- Replaced the production retry-only `RXPendingQueue` member with
+  `RXOrderedQueue`. Every validated PADDR indication is converted to one
+  bounded work batch and preflighted before ownership changes; the complete
+  batch is then transferred to host ownership and appended in indication order.
+- Removed the ready-entry fast path. Both initially-DONE and not-yet-DONE
+  entries now use the same queue and worker. The worker synchronizes the pool,
+  peeks only the head, and commits it only after processing that exact
+  ID/status/length tuple. A not-DONE head or ownership mismatch remains in
+  place and blocks every later entry until a subsequent pump or ring reset.
+- Queue-capacity/preflight failure is fail-closed: a valid returned batch is
+  marked host-owned and withheld rather than partially dispatched. A
+  post-preflight insertion invariant failure also withholds host-owned buffers.
+- Recycle remains disabled. If a future build enables it, a repost failure
+  retains host ownership and does not cause the frame to be delivered again.
+- This change establishes per-entry indication ordering. It does not yet
+  implement group-wide A-MSDU validation/delivery; Native Wi-Fi non-standalone
+  members remain dropped. Tests/build/hardware validation have not been run.
