@@ -270,3 +270,15 @@ A source-level audit of the production HAL established the following facts:
   `static_assert` 保证与实际提交给固件的 descriptor offset 一致；
   PADDR 和 legacy RX dispatch 均使用该常量，避免固件 descriptor layout
   与 host payload pointer 漂移。
+
+
+## PADDR offload indication handling (2026-12-02)
+
+- Linux `HTT_RX_IN_ORD_IND_INFO_OFFLOAD_MASK` 为 bit 5（`0x20`），
+  fragment 为 bit 6（`0x40`）。旧 parser 只记录 fragment，遗漏了 offload。
+- parser 现在同时提取两个独立标志。由于 Linux ath10k 对 offload list
+  有独立处理函数，HAL 尚未实现该路径，因此对 offload indication 的所有
+  entry 强制走 discard 状态，不进入普通 Native Wi-Fi / Ethernet dispatch；
+  仍执行 PADDR 地址校验、ownership 转移和 DMA sync。
+- 新增 offload indication/entry drop 诊断计数，以及 bit5、bit6、双 bit
+  和均未设置的 parser 单测。测试尚未执行；该改动不宣称 offload 功能可用。
