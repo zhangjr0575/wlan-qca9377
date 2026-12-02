@@ -124,6 +124,36 @@ void testRxDecapFormat() {
           Ath10k::RXDecapFormat::Ethernet2);
 }
 
+void testRxMsduBoundary() {
+    const uint32_t firstOnly = 1u << 14;
+    const uint32_t lastOnly = 1u << 15;
+    const uint32_t both = firstOnly | lastOnly;
+
+    Ath10k::RXMsduBoundary boundary = Ath10k::parseRXMsduBoundary(0);
+    CHECK(!boundary.first);
+    CHECK(!boundary.last);
+    CHECK(!Ath10k::rxMsduIsStandalone(0));
+
+    boundary = Ath10k::parseRXMsduBoundary(firstOnly);
+    CHECK(boundary.first);
+    CHECK(!boundary.last);
+    CHECK(!Ath10k::rxMsduIsStandalone(firstOnly));
+
+    boundary = Ath10k::parseRXMsduBoundary(lastOnly);
+    CHECK(!boundary.first);
+    CHECK(boundary.last);
+    CHECK(!Ath10k::rxMsduIsStandalone(lastOnly));
+
+    boundary = Ath10k::parseRXMsduBoundary(both);
+    CHECK(boundary.first);
+    CHECK(boundary.last);
+    CHECK(Ath10k::rxMsduIsStandalone(both));
+
+    // Other info0 fields (reported MPDU length, error bits) do not alter
+    // FIRST/LAST interpretation.
+    CHECK(Ath10k::rxMsduIsStandalone(both | 0x40003fffu));
+}
+
 void testRxPayloadWindow() {
     constexpr uint32_t bufferBytes = 2048;
     constexpr uint32_t payloadOffset = 300;
@@ -341,4 +371,4 @@ void testRxOwnership() {
     CHECK(!refill.contains(3));
 }
 
-int main() { testRxPaddrHeader(); testRxPaddrHeaderFlags(); testRxPaddrDiscardDecision(); testRxDecapFormat(); testRxPayloadWindow(); testRxOwnership(); return 0; }
+int main() { testRxPaddrHeader(); testRxPaddrHeaderFlags(); testRxPaddrDiscardDecision(); testRxDecapFormat(); testRxMsduBoundary(); testRxPayloadWindow(); testRxOwnership(); return 0; }
