@@ -33,12 +33,12 @@ struct FakeRXRefillPublisher {
         stagedIndex = index;
         return true;
     }
-    bool syncIndex() {
+    Ath10k::RXIndexSyncResult syncIndex() {
         ++indexSyncCount;
         if (failIndexSync)
-            return false; // fake contract: failed sync is not device-visible
+            return Ath10k::RXIndexSyncResult::NotVisible;
         visibleIndex = stagedIndex;
-        return true;
+        return Ath10k::RXIndexSyncResult::Published;
     }
 };
 
@@ -179,6 +179,34 @@ void testRxOwnership() {
     CHECK_EQ(refill.count(), 5u);
     CHECK(refillOwners.isHostOwned(6));
     CHECK_EQ(producer, 7u);
+
+    // If the index sync result is ambiguous, quarantine the FIFO: never retry
+    // buffers that firmware may already have observed. Only a ring reset clears it.
+    struct UncertainPublisher : FakeRXRefillPublisher {
+        Ath10k::RXIndexSyncResult syncIndex() {
+            ++indexSyncCount;
+            return Ath10k::RXIndexSyncResult::Uncertain;
+        }
+    } uncertain;
+    Ath10k::RXBufferOwnership<2> uncertainOwners;
+    uncertainOwners.resetFirmwarePosted();
+    const uint16_t uncertainIds[] = {0, 1};
+    CHECK(uncertainOwners.takeFirmwareBatch(uncertainIds, 2));
+    Ath10k::RXRefillQueue<2> uncertainQueue;
+    CHECK(uncertainQueue.push(0));
+    CHECK(uncertainQueue.push(1));
+    uint32_t uncertainProducer = 0;
+    CHECK(!Ath10k::publishRXRefillBatch<2, 2>(
+        uncertainQueue, uncertainOwners, uncertain, uncertainProducer, 8));
+    CHECK(uncertainQueue.poisoned());
+    CHECK_EQ(uncertainQueue.count(), 2u);
+    CHECK_EQ(uncertainQueue.peekBatch(peeked, 2), 0u);
+    CHECK(!uncertainQueue.push(0));
+    CHECK(uncertainOwners.isHostOwned(0));
+    CHECK(uncertainOwners.isHostOwned(1));
+    uncertainQueue.clear(); // only a completed ring reset may re-arm this queue
+    CHECK(!uncertainQueue.poisoned());
+    CHECK(uncertainQueue.empty());
 
     // Successful retry publishes in FIFO order, one sync per DMA object.
     indexFail.failIndexSync = false;
