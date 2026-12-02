@@ -1181,3 +1181,19 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   GitHub Actions exposes no run for this commit, and this workspace cannot
   access the repository over the network. Do not report these tests as passing.
 
+
+## RX index publication ambiguity quarantine (2026-12-02)
+
+- 将 refill publisher 的索引同步结果从 bool 改为三态：
+  `Published`、`NotVisible`、`Uncertain`。只有明确证明设备未看到
+  staged producer index 的失败才允许重试。
+- 对 `Uncertain` 结果，refill FIFO 进入 poisoned 状态：保留所有待处理 ID
+  和 host ownership，拒绝后续 peek/enqueue/commit，直到确认 RX ring reset
+  后才能 clear，避免固件可能已取得缓冲区而主机重复发布。
+- 测试新增 ambiguous index-sync failure 隔离场景；原有 fake DMA
+  `NotVisible` 场景仍覆盖安全重试。
+- 当前 `Ath10kDMABuffer::syncForDevice()` 只是
+  `IODMACommand::synchronize(kIODirectionOut)` 的 bool 包装，不能证明
+  `NotVisible`。因此生产适配器若遇到同步失败必须映射为 `Uncertain`；
+  该 helper 仍未接入 HAL，RX recycle 继续关闭。
+- 本次没有在本环境运行测试或 Sequoia 构建；测试代码已补充，不代表已通过。
