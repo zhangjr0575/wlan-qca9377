@@ -114,6 +114,16 @@ void testRxPaddrDiscardDecision() {
     CHECK(Ath10k::rxPaddrEntryDiscarded(true, 0x01));
 }
 
+void testRxDecapFormat() {
+    CHECK(Ath10k::rxDecapFormatFromInfo(0u) == Ath10k::RXDecapFormat::Raw);
+    CHECK(Ath10k::rxDecapFormatFromInfo(1u << 8) == Ath10k::RXDecapFormat::NativeWifi);
+    CHECK(Ath10k::rxDecapFormatFromInfo(2u << 8) == Ath10k::RXDecapFormat::Ethernet2);
+    CHECK(Ath10k::rxDecapFormatFromInfo(3u << 8) == Ath10k::RXDecapFormat::Ieee8023SnapLlc);
+    // Neighboring descriptor bits must not affect the two-bit decap selector.
+    CHECK(Ath10k::rxDecapFormatFromInfo((2u << 8) | 0xfffffcffu) ==
+          Ath10k::RXDecapFormat::Ethernet2);
+}
+
 void testRxPayloadWindow() {
     constexpr uint32_t bufferBytes = 2048;
     constexpr uint32_t payloadOffset = 300;
@@ -331,4 +341,4 @@ void testRxOwnership() {
     CHECK(!refill.contains(3));
 }
 
-int main() { testRxPaddrHeader(); testRxPaddrHeaderFlags(); testRxPaddrDiscardDecision(); testRxPayloadWindow(); testRxOwnership(); return 0; }
+int main() { testRxPaddrHeader(); testRxPaddrHeaderFlags(); testRxPaddrDiscardDecision(); testRxDecapFormat(); testRxPayloadWindow(); testRxOwnership(); return 0; }
