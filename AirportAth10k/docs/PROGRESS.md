@@ -1139,3 +1139,22 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 重新执行独立 Clang C++17 状态机测试，`-Wall -Wextra -Werror`、
   AddressSanitizer、UndefinedBehaviorSanitizer 均通过。完整仓库测试和
   Sequoia Xcode 构建仍未运行。
+
+## RX bounded refill 设计复核（2026-12-02）
+
+- 复核生产 HAL 的 `serviceOneRxPaddr()`：实验性 recycle 仍对每个 buffer
+  单独执行 ring DMA sync 和 index DMA sync；该路径仍默认关闭，不具备持续流量
+  验收条件，禁止启用。
+- 明确下一阶段必须分离「PADDR 返回但 DONE 未就绪」pending FIFO 与
+  「CPU 已完成处理、等待重新投递」refill FIFO，且 refill 只能由现有串行
+  WMI pump owner 执行。
+- 新增 bounded refill 事务设计：每次最多 32 个 buffer；整批校验后写 ring，
+  ring sync 一次、index sync 一次；两次同步均成功后才统一提交 FIFO、
+  ownership 和软件 producer index。任何同步失败都不得提前把 buffer
+  交还固件。
+- 新增对应故障注入测试矩阵与真机验收门槛，详见
+  [RX ownership review](RX_OWNERSHIP_2026-12-01.md)。
+- 本次只提交文档，没有修改驱动执行路径，没有启用 recycle，没有部署 EFI。
+  完整 `make check`、`make check-refs`、Sequoia Xcode build 和真机测试
+  仍未执行；不能据此宣称 RX 回收已实现或数据面已打通。
+
