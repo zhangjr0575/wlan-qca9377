@@ -1300,3 +1300,12 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   独立 dispatch，聚合帧语义尚未闭环。下一步必须先精确定位 QCA9377
   `msdu_end.info0` descriptor offset，再做 group ownership/rollback；
   不允许据此贸然打开 recycle。
+
+- QCA9377 RX descriptor offset进一步核实：Linux QCA9377 PCI hw params 使用
+  `qca988x_rx_desc_ops` / legacy RX descriptor v1。项目 ring offset 表
+  `msdu_end_offset=word 10`，`rx_msdu_end_common.info0` 在其后 +16 bytes，
+  即 buffer byte 56（payload 从 byte 300 开始）。新增常量与编译期范围检查。
+- 新增 FIRST_MSDU(bit14)/LAST_MSDU(bit15) 纯解析和测试。A-MSDU 多 entry
+  重组未实现前，PADDR 中非 standalone entry 不再单独交付，新增
+  `ath10k-rx-paddr-non-standalone-drops` 计数；保留函数公共尾部，避免未来
+  recycle 路径因提前 return 被绕过。测试尚未执行，RX recycle 仍关闭。
