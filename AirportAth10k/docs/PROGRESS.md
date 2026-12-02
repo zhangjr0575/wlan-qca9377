@@ -1267,3 +1267,8 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 同步将运行时 RX payload 指针改为引用 RX_RING_CFG 的
   `msdu_payload_offset`（75 × 4 = 300 bytes），并添加编译期断言；
   PADDR 与 legacy RX 路径不再各自硬编码 `buf + 300`。
+
+- PADDR `info` 新增解析 offload bit（bit 5）；Linux ath10k 将 offload
+  list 交给独立处理路径，当前 HAL 未实现，现对该 indication 的 entry
+  fail-closed 丢弃并保留 ownership/DMA 同步流程。增加诊断计数和 flag
+  parser 测试，尚未执行编译或测试。
