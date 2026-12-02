@@ -405,6 +405,7 @@ public:
     UInt32 ceVerifiedCount;                // 最近一次编程后校验通过的 CE 数量
     UInt32 cePipeInitPassCount;            // CE 编程成功次数（热复位要求 >=2）
     bool   cePipesProgrammed;              // CE 管道当前是否处于已编程状态
+    bool   cePipesMayBeActive;              // 初始化/清理不确定时，target 仍可能持有 CE DMA 地址
 
     // ---- M0.1c-2 热复位诊断 ----
     bool   warmResetDone;                  // 热复位是否整体成功
