@@ -7539,6 +7539,8 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-paddr-inds", rxPaddrInds);
     publishNumber(service, "ath10k-rx-paddr-mpdus", rxPaddrMpdus);
     publishNumber(service, "ath10k-rx-paddr-fragment-indications", rxPaddrFragmentInds);
+    publishNumber(service, "ath10k-rx-frag-indications", rxFragIndications);
+    publishNumber(service, "ath10k-rx-frag-unsupported-drops", rxFragUnsupportedDrops);
     publishNumber(service, "ath10k-fast-scan-completions", fastScanCompletions);
     publishNumber(service, "ath10k-scan-node-clears", scanNodeClears);
     publishNumber(service, "ath10k-vdev-start-channel", lastVdevStartChannel);
@@ -11521,6 +11523,7 @@ attach(IOPCIDevice *device)
     rxRingReposts = 0;
     rxPaddrInds = rxPaddrMpdus = 0;
     rxPaddrFragmentInds = 0;
+    rxFragIndications = rxFragUnsupportedDrops = 0;
     rxPaddrOwnershipErrors = rxPaddrNotDone = rxPaddrRecycled = 0;
     rxPaddrRecycleFailures = 0;
     rxPaddrPoolSyncFailures = 0;
