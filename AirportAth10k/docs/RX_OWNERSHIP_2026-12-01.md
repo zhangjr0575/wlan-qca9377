@@ -301,3 +301,19 @@ A source-level audit of the production HAL established the following facts:
   `ath10k-rx-paddr-msdus`. PADDR dispatch no longer increments the generic
   `rxMpdus` counter; that counter remains associated with the legacy MPDU
   indication path.
+
+
+## Decapsulation / FCS audit (2026-12-02)
+
+- Linux ath10k `ath10k_htt_rx_msdu()` distinguishes decap formats:
+  RAW removes the trailing 4-byte FCS; Native Wi-Fi performs no generic
+  FCS trim; Ethernet-II and 802.3 SNAP/LLC are handled as Ethernet decap
+  formats rather than blindly trimming four bytes.
+- Current HAL dispatches mode 1 to Native Wi-Fi and mode 2 to Ethernet input;
+  other modes (including the RAW path) are dropped. Therefore no generic
+  FCS removal is added to either supported path. Removed an empty/no-op
+  FCS-trim placeholder from Ethernet delivery because it falsely implied
+  that a reliable FCS-presence test existed.
+- This establishes the reference behavior but does not prove the QCA9377
+  firmware's runtime mode mapping or payload contents on macOS hardware;
+  that still requires descriptor capture / device validation.
