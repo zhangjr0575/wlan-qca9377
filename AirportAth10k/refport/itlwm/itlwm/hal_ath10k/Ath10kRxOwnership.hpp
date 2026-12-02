@@ -139,6 +139,10 @@ inline bool parseRXPaddrEntry(const uint8_t *frame, uint32_t bytes,
     out = RXPaddrEntry{};
     if (!frame || bytes < 16 || index >= 64)
         return false;
+    const uint32_t count = static_cast<uint32_t>(frame[14]) |
+                           (static_cast<uint32_t>(frame[15]) << 8);
+    if (!count || count > 64 || index >= count || 16u + 8u * count > bytes)
+        return false;
     const uint32_t offset = 16u + 8u * index;
     if (offset > bytes || bytes - offset < 8u)
         return false;
