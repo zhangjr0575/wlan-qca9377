@@ -1453,3 +1453,9 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 审查 `runHTTRxSetup()` 发现 `httRxIds` 分配失败时原代码仍继续发送 HTT VERSION_REQ / RX_RING_CFG，最终可能向固件发布 RX ring，却没有主机侧 slot→buffer ID 映射；后续 PADDR indication 会因 `!httRxIds` 被丢弃，且启动状态容易误报为 RX ready。
 - 现在在任何 HTT 命令提交前检查 `httRxIds` 分配结果；失败设置 `htt-rx-id-allocation` 并中止初始化，不向固件发布 RX ring。
 - 本次仅增加 fail-closed 检查，不改变成功路径。未执行本机编译、单测或硬件验证；等到 RX bring-up 关键里程碑再安排用户统一测试。
+
+## HTT RX slot-ID table teardown (2026-12-02)
+
+- `httRxIds` 通过 `IONew(UInt16, kHTTRingEntries)` 分配，但原 `releaseAll()` 未释放该表；重复 attach/detach 或初始化失败后清理会泄漏该分配。
+- `releaseAll()` 在取消并等待 TX/join worker 后，使用匹配的 `IODelete` 释放 ID 表并置空，再释放 DMA buffers。该表仅用于 host slot→pool ID bookkeeping，不改变固件 DMA ownership 结论。
+- 未执行本机编译或硬件验证；下一个 RX bring-up 里程碑再集中请用户测试。
