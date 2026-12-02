@@ -324,6 +324,58 @@ void testRxOwnership() {
 
     CHECK(!pending.contains(2));
 
+    // Ordered PADDR work queue: an unready head remains in place and
+    // prevents later entries from being committed out of indication order.
+    Ath10k::RXOrderedQueue<3> ordered;
+    const Ath10k::RXPendingBuffer orderedBatch[] = {
+        {1, 1, 101}, {2, 1, 202}, {0, 8, 303}
+    };
+    CHECK(ordered.pushBatch(orderedBatch, 3));
+    CHECK_EQ(ordered.count(), 3u);
+    CHECK(!ordered.pushBatch(orderedBatch, 1)); // capacity, no partial insert
+    Ath10k::RXPendingBuffer head{};
+    CHECK(ordered.peek(head));
+    CHECK_EQ(head.id, 1u);
+    CHECK(!ordered.commitHead(orderedBatch[1])); // cannot skip the head
+    CHECK_EQ(ordered.count(), 3u);
+    CHECK(ordered.peek(head)); // a pending head remains observable
+    CHECK_EQ(head.id, 1u);
+    CHECK(ordered.commitHead(orderedBatch[0]));
+    CHECK(!ordered.contains(1));
+    CHECK(ordered.peek(head));
+    CHECK_EQ(head.id, 2u);
+    CHECK(ordered.commitHead(orderedBatch[1]));
+    CHECK(ordered.commitHead(orderedBatch[2]));
+    CHECK(ordered.empty());
+    CHECK(!ordered.commitHead(orderedBatch[2]));
+
+    // Wraparound preserves order; duplicate validation is batch-atomic.
+    const Ath10k::RXPendingBuffer wrapA[] = {{0, 1, 10}, {1, 1, 11}};
+    CHECK(ordered.pushBatch(wrapA, 2));
+    CHECK(ordered.commitHead(wrapA[0]));
+    const Ath10k::RXPendingBuffer wrapB[] = {{2, 1, 12}, {0, 8, 13}};
+    CHECK(ordered.pushBatch(wrapB, 2));
+    CHECK(ordered.peek(head));
+    CHECK_EQ(head.id, 1u);
+    CHECK(ordered.commitHead(wrapA[1]));
+    CHECK(ordered.peek(head));
+    CHECK_EQ(head.id, 2u);
+    CHECK(ordered.commitHead(wrapB[0]));
+    CHECK(ordered.peek(head));
+    CHECK_EQ(head.id, 0u);
+    CHECK(ordered.commitHead(wrapB[1]));
+    const Ath10k::RXPendingBuffer duplicateBatch[] = {
+        {1, 1, 1}, {1, 1, 2}
+    };
+    CHECK(!ordered.pushBatch(duplicateBatch, 2));
+    CHECK(ordered.empty());
+    CHECK(!ordered.contains(1));
+    CHECK(ordered.pushBatch(wrapA, 2));
+    ordered.clear();
+    CHECK(ordered.empty());
+    CHECK(!ordered.contains(0));
+    CHECK(!ordered.peek(head));
+
     // Processed buffers wait in a separate FIFO; peeking is non-destructive.
     Ath10k::RXBufferOwnership<8> refillOwners;
     refillOwners.resetFirmwarePosted();
