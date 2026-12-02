@@ -10274,8 +10274,8 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
         lengths[n] = entry.msduLength;
         // Offload payloads have a distinct Linux ath10k processing path.
         // Until that path is implemented, keep ownership handling but fail closed.
-        statuses[n] = (indication.offload ||
-                       (entry.firmwareDescriptor & 0x01u)) ? 8u : 1u;
+        statuses[n] = Ath10k::rxPaddrEntryDiscarded(
+            indication.offload, entry.firmwareDescriptor) ? 8u : 1u;
     }
 
     if (!httRxOwnership.takeFirmwareBatch(ids, count)) {
