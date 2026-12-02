@@ -1459,3 +1459,11 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - `httRxIds` 通过 `IONew(UInt16, kHTTRingEntries)` 分配，但原 `releaseAll()` 未释放该表；重复 attach/detach 或初始化失败后清理会泄漏该分配。
 - `releaseAll()` 在取消并等待 TX/join worker 后，使用匹配的 `IODelete` 释放 ID 表并置空，再释放 DMA buffers。该表仅用于 host slot→pool ID bookkeeping，不改变固件 DMA ownership 结论。
 - 未执行本机编译或硬件验证；下一个 RX bring-up 里程碑再集中请用户测试。
+
+
+## Scan-worker detach timeout guard (2026-12-02)
+
+- 复核 detach() 的 worker 生命周期时发现：扫描 worker 等待循环虽有 5 秒上限，`scanWorkRunning` 超时后却没有像 RX pump 一样中止 detach；流程仍会继续 ifdetach() 与 releaseAll()，存在 worker 仍访问 WMI/CE/DMA 或 net80211 状态时释放资源的风险。
+- 增加超时 fail-closed 分支：若扫描 worker 在等待窗口后仍运行，detach() 直接返回，不执行 ifdetach()、DMA 释放或 BAR unmap。该行为可能暂时保留资源，但优先避免 use-after-free。
+- 该保护只覆盖 host scan worker 生命周期，不代表固件 DMA 已停止。当前尚未找到可据以证明 firmware 已 quiesce 的 teardown handshake；在确认设备级停止/复位语义前，不应把 cancel/wait host worker 当成固件 DMA barrier。
+- 本次未执行本机编译、单测或真机验证。
