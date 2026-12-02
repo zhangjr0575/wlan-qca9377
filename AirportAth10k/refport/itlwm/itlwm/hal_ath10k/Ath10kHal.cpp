@@ -1421,6 +1421,12 @@ bmiExchange(const void *request, UInt32 requestLength,
     static constexpr UInt32 kTxCE = Ath10k::kBMICENumToTarget; // CE0
     static constexpr UInt32 kRxCE = Ath10k::kBMICENumToHost;   // CE1
 
+    if (ceDiagPoisoned) {
+        IOLog("Ath10kHal: BMI BLOCKED (CE7 diagnostic ring poisoned)\n");
+        return false;
+    }
+
+
     if (!request || requestLength == 0 || !response || responseLength == 0) {
         IOLog("Ath10kHal: BMI ERROR invalid request/response\n");
         return false;
@@ -1583,11 +1589,6 @@ bmiExchange(const void *request, UInt32 requestLength,
     }
 
     bmiTransferUncertain = false;
-    if (ceDiagPoisoned) {
-        IOLog("Ath10kHal: BMI BLOCKED (CE7 diagnostic ring poisoned)\n");
-        return false;
-    }
-
 
     if (completedBytes > responseLength) {
         IOLog("Ath10kHal: BMI ERROR response %u > buffer %u\n", completedBytes, responseLength);
