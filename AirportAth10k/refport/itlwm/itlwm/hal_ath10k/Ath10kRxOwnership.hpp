@@ -106,6 +106,27 @@ private:
 };
 
 
+struct RXPaddrHeader {
+    uint16_t count = 0;
+    bool fragment = false;
+};
+
+// Explicit PADDR indication header parser. The fragment bit belongs to the
+// indication header (byte 9), while discard is carried per address entry.
+inline bool parseRXPaddrHeader(const uint8_t *frame, uint32_t bytes,
+                               RXPaddrHeader &out) {
+    out = RXPaddrHeader{};
+    if (!frame || bytes < 16)
+        return false;
+    const uint32_t count = static_cast<uint32_t>(frame[14]) |
+                           (static_cast<uint32_t>(frame[15]) << 8);
+    if (!count || count > 64 || 16u + 8u * count > bytes)
+        return false;
+    out.count = static_cast<uint16_t>(count);
+    out.fragment = (frame[9] & 0x40u) != 0;
+    return true;
+}
+
 struct RXPendingBuffer {
     uint16_t id = 0;
     uint8_t status = 0;
