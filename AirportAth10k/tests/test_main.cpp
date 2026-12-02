@@ -19,6 +19,13 @@ void testWmiScanEvent();
 void testBmiBoot();
 void testHtcServices();
 void testM3State();
+void testRxPaddrHeader();
+void testRxPaddrHeaderFlags();
+void testRxPaddrDiscardDecision();
+void testRxDecapFormat();
+void testRxMsduBoundary();
+void testRxAMSDUGroup();
+void testRxPayloadWindow();
 void testRxOwnership();
 
 int main() {
@@ -38,6 +45,13 @@ int main() {
     RUN_TEST(testBmiBoot);
     RUN_TEST(testHtcServices);
     RUN_TEST(testM3State);
+    RUN_TEST(testRxPaddrHeader);
+    RUN_TEST(testRxPaddrHeaderFlags);
+    RUN_TEST(testRxPaddrDiscardDecision);
+    RUN_TEST(testRxDecapFormat);
+    RUN_TEST(testRxMsduBoundary);
+    RUN_TEST(testRxAMSDUGroup);
+    RUN_TEST(testRxPayloadWindow);
     RUN_TEST(testRxOwnership);
 
     if (gFailures == 0) {
