@@ -204,17 +204,16 @@ A source-level audit of the production HAL established the following facts:
   Linux ath10k reads the shared alloc index, appends addresses, and documents
   keeping the ring below half full to avoid replenishment overruns
   (see Linux drivers/net/wireless/ath/ath10k/htt_rx.c and htt.h).
-- The current PADDR parser's own format comment identifies indication header
-  byte f[9] bit 6 as the fragment flag. The production parser currently
-  reads the count and per-address discard flags but does not branch on this
-  indication-level fragment flag. This is a distinct correctness gap from
-  ordinary per-buffer DONE/ownership handling: fragmented indications must
-  not be treated as ordinary complete MPDUs until the fragment indication
-  semantics and buffer lifetime are implemented.
+- The PADDR parser's format comment identifies indication header byte
+  f[9] bit 6 as the fragment flag. A pure parser now preserves this flag and
+  validates header/count/length bounds. Production HAL fails closed for an
+  indication marked fragmented: its buffers pass through DONE/ownership
+  processing but are treated as discard, never injected as independent
+  complete MPDUs. A diagnostic counter records these indications.
+- This is intentionally not full 802.11 fragment support; fragmented traffic is
+  dropped until fragment assembly and lifetime rules are implemented and
+  tested against ath10k's fragment-indication handler.
 
-Consequently the next production step is not to add a guessed consumer-index
-check. It is to implement and test a small, explicit HTT PADDR header parser
-that preserves the fragment bit, then trace the fragment indication handling
-against the ath10k reference path. Refill integration remains blocked until
-the returned-buffer-to-ring-slot accounting and fragment/chained-buffer
-lifetime are both proven. RX recycle remains disabled.
+Refill integration remains blocked until returned-buffer-to-ring-slot
+accounting, index publication visibility, and fragment/chained-buffer lifetime
+are all proven. RX recycle remains disabled.
