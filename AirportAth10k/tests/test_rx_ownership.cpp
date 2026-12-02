@@ -66,6 +66,19 @@ void testRxPaddrHeader() {
     CHECK(!Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
     frame[14] = 65;
     CHECK(!Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
+
+    // PADDR entry: LE32 address, LE16 MSDU length, firmware descriptor, reserved.
+    frame[14] = 1;
+    frame[15] = 0;
+    frame[16] = 0x78; frame[17] = 0x56; frame[18] = 0x34; frame[19] = 0x12;
+    frame[20] = 0x34; frame[21] = 0x02; frame[22] = 0x01; frame[23] = 0xa5;
+    Ath10k::RXPaddrEntry entry{};
+    CHECK(Ath10k::parseRXPaddrEntry(frame, sizeof(frame), 0, entry));
+    CHECK_EQ(entry.address, 0x12345678u);
+    CHECK_EQ(entry.msduLength, 0x0234u);
+    CHECK_EQ(entry.firmwareDescriptor, 1u);
+    CHECK_EQ(entry.reserved, 0xa5u);
+    CHECK(!Ath10k::parseRXPaddrEntry(frame, sizeof(frame), 1, entry));
 }
 
 void testRxOwnership() {
@@ -130,31 +143,34 @@ void testRxOwnership() {
     // Deferred PADDR retry queue is bounded, FIFO, and rejects duplicate IDs.
     Ath10k::RXPendingQueue<3> pending;
     CHECK(pending.empty());
-    CHECK(pending.push(1, 1));
-    CHECK(pending.push(2, 8));
-    CHECK(pending.push(0, 1));
+    CHECK(pending.push(1, 1, 100));
+    CHECK(pending.push(2, 8, 200));
+    CHECK(pending.push(0, 1, 300));
     CHECK_EQ(pending.count(), 3u);
-    CHECK(!pending.push(1, 1));
-    CHECK(!pending.push(3, 1));
+    CHECK(!pending.push(1, 1, 100));
+    CHECK(!pending.push(3, 1, 500));
     Ath10k::RXPendingBuffer item{};
     CHECK(pending.pop(item));
     CHECK_EQ(item.id, 1u);
     CHECK_EQ(item.status, 1u);
+    CHECK_EQ(item.msduLength, 100u);
     CHECK(!pending.contains(1));
-    CHECK(pending.push(1, 8)); // wrapped tail
+    CHECK(pending.push(1, 8, 400)); // wrapped tail
     CHECK(pending.pop(item));
     CHECK_EQ(item.id, 2u);
     CHECK_EQ(item.status, 8u);
+    CHECK_EQ(item.msduLength, 200u);
     CHECK(pending.pop(item));
     CHECK_EQ(item.id, 0u);
     CHECK(pending.pop(item));
     CHECK_EQ(item.id, 1u);
     CHECK_EQ(item.status, 8u);
+    CHECK_EQ(item.msduLength, 400u);
     CHECK(!pending.pop(item));
     CHECK(pending.empty());
-    CHECK(!pending.push(3, 1));
+    CHECK(!pending.push(3, 1, 500));
 
-    CHECK(pending.push(2, 1));
+    CHECK(pending.push(2, 1, 123));
     pending.clear();
     CHECK(pending.empty());
 
