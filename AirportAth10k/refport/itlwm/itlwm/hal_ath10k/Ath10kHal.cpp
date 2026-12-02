@@ -295,6 +295,45 @@ ensureTargetAwake(const char *stage)
 // M0.1b：冷复位
 // ---------------------------------------------------------------------------
 bool Ath10kHal::
+quiesceTargetForTeardown()
+{
+    // CE ring 已编程或 HTT RX_RING_CFG 已尝试提交时，固件可能持有 host DMA 地址。
+    // 此时必须先复位 target，不能仅靠停止 host worker 就释放 DMA 内存。
+    const bool targetMayAccessHostMemory = cePipesProgrammed || httSetupStage >= 2;
+    if (!targetMayAccessHostMemory) {
+        IOLog("Ath10kHal: teardown quiesce skipped (no target-owned DMA rings)\n");
+        return true;
+    }
+
+    if (!regs.attached()) {
+        IOLog("Ath10kHal: teardown quiesce FAILED (BAR0 unavailable; DMA retained)\n");
+        return false;
+    }
+
+    const UInt32 offset = Ath10k::globalResetOffset(Ath10k::kQca6174RegisterLayout);
+    UInt32 before = 0xffffffffu;
+    if (!regs.read32(offset, before) || before == 0xffffffffu) {
+        IOLog("Ath10kHal: teardown quiesce FAILED (SOC_GLOBAL_RESET unreadable; DMA retained)\n");
+        return false;
+    }
+
+    // Linux ath10k 的 cold-reset 注释明确指出该寄存器会把 Target（包括 PCIe）置于 RESET，
+    // 且 reset 后 PCIe 访问需等待至少 20ms。这里有意不 deassert：detach 不会重新启动固件，
+    // 保持 target reset 才能确保它不会重新运行并访问即将释放的 host DMA 地址。
+    if (!regs.write32(offset, before | Ath10k::kSocGlobalResetMask)) {
+        IOLog("Ath10kHal: teardown quiesce FAILED (reset assertion write failed; DMA retained)\n");
+        return false;
+    }
+    IOSleep(Ath10k::kColdResetDelayMs);
+
+    // 重要：从此不再访问 target MMIO，也不执行 CE deinit/readback；PCIe 处于 reset。
+    targetAwake = false;
+    wakeAsserted = false;
+    IOLog("Ath10kHal: teardown quiesce COMPLETE (target held in reset; DMA release permitted)\n");
+    return true;
+}
+
+bool Ath10kHal::
 coldResetTarget()
 {
     coldResetDone = false;
