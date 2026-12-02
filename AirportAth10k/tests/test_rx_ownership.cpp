@@ -332,9 +332,11 @@ void testRxOwnership() {
     };
     CHECK(ordered.canPushBatch(orderedBatch, 3));
     CHECK(!ordered.canPushBatch(orderedBatch, 4));
+    CHECK(ordered.pushBatch(orderedBatch, 3));
+    CHECK_EQ(ordered.count(), 3u);
+    // Reject an ID already present in the live queue, without mutation.
     const Ath10k::RXPendingBuffer alreadyQueued[] = {{1, 8, 999}};
     CHECK(!ordered.canPushBatch(alreadyQueued, 1));
-    CHECK(ordered.pushBatch(orderedBatch, 3));
     CHECK_EQ(ordered.count(), 3u);
     CHECK(!ordered.pushBatch(orderedBatch, 1)); // capacity, no partial insert
     Ath10k::RXPendingBuffer head{};
