@@ -3195,6 +3195,8 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
         if (!regs.read32(txBase + Ath10k::kCECurrentSrcRead, srcRead) ||
             !regs.read32(rxBase + Ath10k::kCECurrentDstRead, dstRead) ||
             srcRead >= txEntries || dstRead >= rxEntries) {
+            runtimeRxPoisoned = true;
+            runtimeRxArmed = false;
             htcServiceStatus = "control-mmio-failed";
             return false;
         }
@@ -3217,6 +3219,10 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
         if (waitedMs >= Ath10k::kHTCServiceTimeoutMs) {
             if (!txDone)
                 htcControlTxPoisoned = true;
+            if (!rxDone) {
+                runtimeRxPoisoned = true;
+                runtimeRxArmed = false;
+            }
             htcServiceStatus = "control-timeout";
             IOLog("Ath10kHal: HTC ctrl TIMEOUT waited=%u ms tx=%u/%u rx=%u bytes=%u\n",
                   waitedMs, srcRead, txNext, dstRead, completedBytes);
