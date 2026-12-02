@@ -10325,7 +10325,8 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
         const UInt32 length = msduLength;
         const UInt32 mode = (Ath10k::wmiReadLE32(buf + 32) >> 8) & 3u;
         const UInt8 *frame = buf + 300;
-        if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - 300) {
+        if (Ath10k::rxPayloadWindowValid(
+                length, 300, Ath10k::kHTTRxBufferBytes, 24)) {
             if (mode == 1) {
                 if (ath10kIsEapolDataFrame(frame, length)) {
                     ++rxEapolSeen;
