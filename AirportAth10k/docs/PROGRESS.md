@@ -1222,8 +1222,12 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 后续：针对独立 legacy RX_FRAG_IND，先确认当前 QCA9377 固件是否会发送该
   消息及其 implicit-ring 消费语义；若确实使用，再实现专用 buffer-pop、RAW/
   crypto/FCS 处理并补齐 ownership 测试。PADDR 的 frag 元数据已按 Linux
-  in-order 路径处理，不再把它当作整批丢弃条件。随后继续审计 PADDR entry
-  的 MSDU length、buffer chaining/A-MSDU 和 bounded refill 接入前提。
+  in-order 路径处理，不再把它当作整批丢弃条件。
+- 新的 PADDR entry 对照确认每项是 paddr/u16 msdu_len/fw_desc/reserved，
+  fw_desc bit0 才是 discard。Linux 还依赖 msdu_len、ring2_more_count 和
+  LAST_MSDU 来处理长度、跨 buffer chaining 与 A-MSDU 分组；当前 HAL 尚未
+  覆盖这些语义。下一步先审计 QCA9377 descriptor offsets，并设计保守的
+  A-MSDU/chained-buffer处理或明确丢弃策略，再考虑 bounded refill 接入。
 
 ## HTT PADDR frag metadata parser and RX_FRAG_IND separation (2026-12-02)
 
