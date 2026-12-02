@@ -366,7 +366,7 @@ template <uint32_t BufferCount>
 class RXOrderedQueue {
     static_assert(BufferCount > 0, "RX ordered queue must not be empty");
 public:
-    bool pushBatch(const RXPendingBuffer *items, uint32_t count) {
+    bool canPushBatch(const RXPendingBuffer *items, uint32_t count) const {
         if (!items || count == 0 || count > BufferCount - count_)
             return false;
         for (uint32_t i = 0; i < count; ++i) {
@@ -377,6 +377,13 @@ public:
                 if (items[j].id == id)
                     return false;
         }
+        return true;
+    }
+
+    bool pushBatch(const RXPendingBuffer *items, uint32_t count) {
+        if (!canPushBatch(items, count))
+            return false;
+
         for (uint32_t i = 0; i < count; ++i) {
             items_[tail_] = items[i];
             pending_[items[i].id] = true;
