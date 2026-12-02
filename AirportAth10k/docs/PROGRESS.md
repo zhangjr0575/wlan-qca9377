@@ -1401,3 +1401,16 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   不会因重试而重复向网络栈交付同一帧。
 - 本次建立的是 PADDR entry 顺序，不代表 A-MSDU 整组验证/交付已实现；
   Native Wi-Fi non-standalone 仍丢弃。单测、构建和真机验证尚未执行。
+
+
+## RX recycle opt-in closed (2026-12-02)
+
+- Production audit found the experimental `ath10k_rx_recycle=1` boot argument
+  could still activate the legacy per-buffer repost code. That path cannot
+  establish whether a failed producer-index DMA sync was visible to firmware.
+- The boot argument is now ignored and the runtime recycle flag is forced off,
+  covering both explicit-PADDR and legacy RX paths. This is a safety guard,
+  not a refill implementation; ownership remains host-side after processing.
+- Re-enable remains blocked on a proven index-visibility/quiesce contract,
+  bounded production refill integration, and reset recovery. No local build,
+  host tests, or hardware test has been run for this change.
