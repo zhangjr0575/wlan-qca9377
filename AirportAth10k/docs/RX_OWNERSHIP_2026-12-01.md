@@ -282,3 +282,8 @@ A source-level audit of the production HAL established the following facts:
   仍执行 PADDR 地址校验、ownership 转移和 DMA sync。
 - 新增 offload indication/entry drop 诊断计数，以及 bit5、bit6、双 bit
   和均未设置的 parser 单测。测试尚未执行；该改动不宣称 offload 功能可用。
+
+- 将 offload/entry discard 的组合决策抽成 `rxPaddrEntryDiscarded()`，
+  生产 dispatch 与单测共用，覆盖普通 entry、per-entry discard bit、
+  indication offload bit 及两者同时存在的情况。offload entry 不会进入
+  普通帧投递；当前 recycle 仍关闭，因此 buffer 保持 host-owned。
