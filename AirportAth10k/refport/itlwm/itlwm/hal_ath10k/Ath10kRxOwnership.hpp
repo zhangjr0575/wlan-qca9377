@@ -142,6 +142,80 @@ inline bool rxMsduIsStandalone(uint32_t info0)
     return boundary.first && boundary.last;
 }
 
+struct RXAMSDUMember {
+    uint16_t id = 0;
+    uint16_t length = 0;
+};
+
+enum class RXAMSDUAppendResult : uint8_t {
+    Pending,  // A group is open and awaits more MSDUs.
+    Complete, // A standalone MSDU or a complete A-MSDU is ready.
+    Dropped   // Malformed sequence, duplicate ID, or bounded capacity exceeded.
+};
+
+// Bounded metadata accumulator for ordinary PADDR A-MSDU groups.
+// Only append descriptors after their DMA sync and DONE checks have succeeded.
+// A completed group remains readable until clear() is called by its consumer.
+template <uint32_t MaxMembers>
+class RXAMSDUGroup {
+    static_assert(MaxMembers > 0, "A-MSDU group capacity must not be empty");
+public:
+    RXAMSDUAppendResult append(uint16_t id, uint16_t length,
+                               bool first, bool last) {
+        if (first && last) {
+            if (count_ != 0) {
+                clear();
+                return RXAMSDUAppendResult::Dropped;
+            }
+            members_[0] = RXAMSDUMember{id, length};
+            count_ = 1;
+            return RXAMSDUAppendResult::Complete;
+        }
+
+        if (first) {
+            if (count_ != 0) {
+                clear();
+                return RXAMSDUAppendResult::Dropped;
+            }
+            if (!appendMember(id, length))
+                return RXAMSDUAppendResult::Dropped;
+            return RXAMSDUAppendResult::Pending;
+        }
+
+        // A continuation without an open FIRST_MSDU is never a new frame.
+        if (count_ == 0)
+            return RXAMSDUAppendResult::Dropped;
+
+        if (!appendMember(id, length)) {
+            clear();
+            return RXAMSDUAppendResult::Dropped;
+        }
+        return last ? RXAMSDUAppendResult::Complete
+                    : RXAMSDUAppendResult::Pending;
+    }
+
+    uint32_t count() const { return count_; }
+    bool empty() const { return count_ == 0; }
+    const RXAMSDUMember *member(uint32_t index) const {
+        return index < count_ ? &members_[index] : nullptr;
+    }
+    void clear() { count_ = 0; }
+
+private:
+    bool appendMember(uint16_t id, uint16_t length) {
+        if (count_ == MaxMembers)
+            return false;
+        for (uint32_t i = 0; i < count_; ++i)
+            if (members_[i].id == id)
+                return false;
+        members_[count_++] = RXAMSDUMember{id, length};
+        return true;
+    }
+
+    RXAMSDUMember members_[MaxMembers]{};
+    uint32_t count_ = 0;
+};
+
 struct RXPaddrHeader {
     uint16_t count = 0;
     bool offload = false;
