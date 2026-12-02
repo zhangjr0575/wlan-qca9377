@@ -11924,9 +11924,16 @@ attach(IOPCIDevice *device)
         arg = 30;
         if (PE_parse_boot_argn("ath10k_txpower", &arg, sizeof(arg)))
             joinTxPowerHalfDbm = (arg > 0 && arg <= 80) ? (UInt32)arg : 30;
+        // RX recycling is deliberately hard-disabled. The current DMA
+        // index sync API reports only success/failure and cannot prove that a
+        // failed producer-index sync was not observed by firmware. Accepting
+        // ath10k_rx_recycle=1 here could therefore repost a buffer twice.
+        // Keep the boot argument ignored until a proven quiesce/rollback
+        // protocol and bounded production refill transaction are integrated.
         arg = 0;
-        if (PE_parse_boot_argn("ath10k_rx_recycle", &arg, sizeof(arg)))
-            rxRecycleEnabled = (arg != 0);
+        if (PE_parse_boot_argn("ath10k_rx_recycle", &arg, sizeof(arg)) && arg != 0)
+            IOLog("Ath10kHal: ath10k_rx_recycle ignored; RX recycle is not safe yet\n");
+        rxRecycleEnabled = false;
         arg = 0;
         if (PE_parse_boot_argn("ath10k_conn_barrier", &arg, sizeof(arg)))
             joinConnectionBarrier = (arg != 0);
