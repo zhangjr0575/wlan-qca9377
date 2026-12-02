@@ -2816,8 +2816,7 @@ armRuntimeRx()
 {
     static constexpr UInt32 kRxCE = Ath10k::kBMICENumToHost;
 
-    runtimeRxArmed = false;
-    if (!cePipesProgrammed || bmiTransferUncertain)
+    if (runtimeRxPoisoned || !cePipesProgrammed || bmiTransferUncertain)
         return false;
 
     const UInt32 entries = Ath10k::kCEHostConfig[kRxCE].dstEntries;
@@ -2843,6 +2842,8 @@ armRuntimeRx()
         return false;
     }
 
+    // Any failure after descriptor mutation requires a target reset before retry.
+    runtimeRxPoisoned = true;
     bzero(htcCtrlRxBuffer.virtualAddress(),
           static_cast<size_t>(htcCtrlRxBuffer.length()));
     if (!htcCtrlRxBuffer.syncForDevice())
@@ -2869,6 +2870,7 @@ armRuntimeRx()
               readback, runtimeRxNext);
         return false;
     }
+    runtimeRxPoisoned = false;
     runtimeRxArmed = true;
     return true;
 }
@@ -2880,8 +2882,8 @@ htcRuntimeRepostRx()
     static constexpr UInt32 kRxCE = Ath10k::kBMICENumToHost;
 
     const UInt32 entries = Ath10k::kCEHostConfig[kRxCE].dstEntries;
-    if (!cePipesProgrammed || entries == 0 || !htcCtrlRxBuffer.allocated() ||
-        !ceDstRings[kRxCE].allocated() ||
+    if (runtimeRxPoisoned || !cePipesProgrammed || entries == 0 ||
+        !htcCtrlRxBuffer.allocated() || !ceDstRings[kRxCE].allocated() ||
         runtimeRxSlot >= entries || runtimeRxNext >= entries)
         return false;
 
@@ -2898,9 +2900,9 @@ htcRuntimeRepostRx()
     // 整个 RX（含 0x12 数据指示）停摆。这里改成以固件视图为准重新挂载。
     if (snap.dstWriteIndex != runtimeRxNext || snap.currentDstRead >= entries) {
         ++rxRepostResyncs;
-        IOLog("Ath10kHal: runtime RX 索引失配 w=%u r=%u expected=%u → 重新挂载\n",
-              snap.dstWriteIndex, snap.currentDstRead, runtimeRxNext);
-        return armRuntimeRx();
+        runtimeRxPoisoned = true;
+        IOLog("Ath10kHal: runtime RX index mismatch; CE1 poisoned, reset required\\n");
+        return false;
     }
 
     auto *ring = reinterpret_cast<Ath10k::CEDescriptor32 *>(
@@ -2914,6 +2916,8 @@ htcRuntimeRepostRx()
 
     const UInt32 slot = runtimeRxNext;
     const UInt32 next = Ath10k::ceRingNext(slot, entries);
+    // Keep poisoned until descriptor/data sync and producer-index readback pass.
+    runtimeRxPoisoned = true;
     bzero(old, sizeof(*old));
     auto *desc = &ring[slot];
     bzero(desc, sizeof(*desc));
@@ -2933,6 +2937,7 @@ htcRuntimeRepostRx()
 
     runtimeRxSlot = slot;
     runtimeRxNext = next;
+    runtimeRxPoisoned = false;
     runtimeRxArmed = true;
     return true;
 }
@@ -2940,6 +2945,8 @@ htcRuntimeRepostRx()
 bool Ath10kHal::
 htcEnsureRuntimeRx()
 {
+    if (runtimeRxPoisoned)
+        return false;
     if (runtimeRxArmed)
         return true;
     if (runtimeRxSlot == 0xffffffffu || runtimeRxNext == 0xffffffffu)
@@ -9217,6 +9224,7 @@ publishHardwareProperties()
     publishHex32(service, "ath10k-fw-indicator-baseline", fwIndicatorBaseline);
     publishNumber(service, "ath10k-firmware-crash", firmwareCrash ? 1 : 0);
     publishNumber(service, "ath10k-ce1-runtime-armed", runtimeRxArmed ? 1 : 0);
+    publishNumber(service, "ath10k-ce1-runtime-poisoned", runtimeRxPoisoned ? 1 : 0);
 
 
     // WMI 事件原始前缀（最多 48 字节的十六进制串）——解析失败时唯一的调试依据
@@ -11525,6 +11533,7 @@ attach(IOPCIDevice *device)
     wmiRxSlot = wmiRxNext = 0xffffffffu;
     wmiRxArmed = false;
     runtimeRxArmed = false;
+    runtimeRxPoisoned = false;
     wmiRxBytes = wmiEventId = wmiWaitMs = 0;
     setupCompleteSent = false;
     wmiServiceAvailable = false;
