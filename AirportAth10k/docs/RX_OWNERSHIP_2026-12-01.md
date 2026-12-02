@@ -317,3 +317,22 @@ A source-level audit of the production HAL established the following facts:
 - This establishes the reference behavior but does not prove the QCA9377
   firmware's runtime mode mapping or payload contents on macOS hardware;
   that still requires descriptor capture / device validation.
+
+
+## RX decapsulation format audit (2026-12-02)
+
+- Linux `rx_desc.h` defines `RX_MSDU_START_INFO1_DECAP_FORMAT_MASK`
+  as `0x00000300`, LSB 8, with four values: RAW (0), Native Wi-Fi
+  (1), Ethernet-II/DIX (2), and 802.3 SNAP/LLC (3).
+- Added a shared `RXDecapFormat` enum and pure extraction helper. The PADDR
+  dispatcher now names the two implemented delivery formats explicitly:
+  Native Wi-Fi and Ethernet-II/DIX.
+- RAW and 802.3 SNAP/LLC remain fail-closed. SNAP/LLC is not an Ethernet-II
+  frame: its payload is DA/SA/length followed by RFC1042 LLC/SNAP. Passing it
+  unchanged to BSD `if_input` would misrepresent its link-layer framing.
+  Added separate PADDR drop counters for these two formats so hardware
+  observations can determine whether either mode occurs in practice.
+- Tests cover all four two-bit values and verify neighboring descriptor bits
+  do not affect the format extraction. Tests have been authored but not run.
+- This change does not implement A-MSDU grouping, SNAP/LLC conversion, or
+  validate the firmware's runtime descriptor offset on physical hardware.
