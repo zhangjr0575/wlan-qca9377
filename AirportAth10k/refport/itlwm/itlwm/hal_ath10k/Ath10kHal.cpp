@@ -7537,7 +7537,7 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-last-status", rxLastStatus);
     publishNumber(service, "ath10k-rx-ring-reposts", rxRingReposts);
     publishNumber(service, "ath10k-rx-paddr-inds", rxPaddrInds);
-    publishNumber(service, "ath10k-rx-paddr-mpdus", rxPaddrMpdus);
+    publishNumber(service, "ath10k-rx-paddr-msdus", rxPaddrMsdus);
     publishNumber(service, "ath10k-rx-paddr-fragment-indications", rxPaddrFragmentInds);
     publishNumber(service, "ath10k-rx-paddr-offload-indications", rxPaddrOffloadInds);
     publishNumber(service, "ath10k-rx-paddr-offload-drops", rxPaddrOffloadDrops);
@@ -10308,8 +10308,8 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
 void Ath10kHal::
 serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
 {
-    ++rxPaddrMpdus;
-    ++rxMpdus;
+    // Each PADDR entry is an MSDU descriptor, not necessarily a whole MPDU.
+    ++rxPaddrMsdus;
     rxLastStatus = status;
     if (!httRxOwnership.isHostOwned(id)) {
         ++rxPaddrOwnershipErrors;
@@ -11535,7 +11535,7 @@ attach(IOPCIDevice *device)
     rxIndBad = rxNotDone = rxMode2Drops = rxMode2Delivered = 0;
     rxLastStatus = 0xffffffffu;
     rxRingReposts = 0;
-    rxPaddrInds = rxPaddrMpdus = 0;
+    rxPaddrInds = rxPaddrMsdus = 0;
     rxPaddrFragmentInds = 0;
     rxPaddrOffloadInds = rxPaddrOffloadDrops = 0;
     rxFragIndications = rxFragUnsupportedDrops = 0;
