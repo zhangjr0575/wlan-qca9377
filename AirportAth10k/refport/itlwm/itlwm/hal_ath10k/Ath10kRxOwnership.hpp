@@ -161,4 +161,103 @@ private:
     uint32_t count_ = 0;
 };
 
+ 
+// Buffers enter this FIFO only after descriptor processing and all CPU reads
+// are complete. Queueing alone never changes DMA ownership.
+template <uint32_t BufferCount>
+class RXRefillQueue {
+    static_assert(BufferCount > 0, "RX refill queue must not be empty");
+public:
+    bool push(uint32_t id) {
+        if (id >= BufferCount || count_ == BufferCount || pending_[id])
+            return false;
+        items_[tail_] = static_cast<uint16_t>(id);
+        pending_[id] = true;
+        tail_ = (tail_ + 1u) % BufferCount;
+        ++count_;
+        return true;
+    }
+    uint32_t peekBatch(uint16_t *ids, uint32_t maxCount) const {
+        if (!ids || !maxCount)
+            return 0;
+        const uint32_t n = count_ < maxCount ? count_ : maxCount;
+        for (uint32_t i = 0; i < n; ++i)
+            ids[i] = items_[(head_ + i) % BufferCount];
+        return n;
+    }
+    // Commit only the exact prefix previously peeked by the serialized worker.
+    bool commitBatch(const uint16_t *ids, uint32_t count) {
+        if (!ids || count == 0 || count > count_)
+            return false;
+        for (uint32_t i = 0; i < count; ++i)
+            if (items_[(head_ + i) % BufferCount] != ids[i])
+                return false;
+        for (uint32_t i = 0; i < count; ++i) {
+            pending_[ids[i]] = false;
+            head_ = (head_ + 1u) % BufferCount;
+            --count_;
+        }
+        return true;
+    }
+    bool contains(uint32_t id) const {
+        return id < BufferCount && pending_[id];
+    }
+    uint32_t count() const { return count_; }
+    bool empty() const { return count_ == 0; }
+    void clear() {
+        for (uint32_t i = 0; i < BufferCount; ++i)
+            pending_[i] = false;
+        head_ = tail_ = count_ = 0;
+    }
+private:
+    uint16_t items_[BufferCount]{};
+    bool pending_[BufferCount]{};
+    uint32_t head_ = 0;
+    uint32_t tail_ = 0;
+    uint32_t count_ = 0;
+};
+
+// Publisher contract: syncIndex returning false MUST guarantee that the device
+// cannot observe the staged producer index. If the DMA API cannot guarantee
+// this, this retryable transaction must not be used.
+template <uint32_t BufferCount, uint32_t MaxBatch, typename Publisher>
+bool publishRXRefillBatch(RXRefillQueue<BufferCount> &queue,
+                          RXBufferOwnership<BufferCount> &ownership,
+                          Publisher &publisher,
+                          uint32_t &writeIndex,
+                          uint32_t ringEntries) {
+    static_assert(MaxBatch > 0, "RX refill batch must not be empty");
+    if (!ringEntries || (ringEntries & (ringEntries - 1u)))
+        return false;
+    uint16_t ids[MaxBatch]{};
+    const uint32_t count = queue.peekBatch(ids, MaxBatch);
+    if (!count)
+        return false;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (!ownership.isHostOwned(ids[i]))
+            return false;
+        for (uint32_t j = 0; j < i; ++j)
+            if (ids[j] == ids[i])
+                return false;
+    }
+    const uint32_t nextIndex = (writeIndex + count) & (ringEntries - 1u);
+    if (!publisher.canPublish(ids, count, writeIndex, ringEntries))
+        return false;
+    if (!publisher.writeRing(ids, count, writeIndex, ringEntries))
+        return false;
+    if (!publisher.syncRing())
+        return false;
+    if (!publisher.writeIndex(nextIndex))
+        return false;
+    if (!publisher.syncIndex())
+        return false;
+    // Serialized worker: the queue prefix and host ownership were prevalidated.
+    if (!queue.commitBatch(ids, count))
+        return false;
+    if (!ownership.repostBatch(ids, count))
+        return false;
+    writeIndex = nextIndex;
+    return true;
+}
+
 } // namespace Ath10k
