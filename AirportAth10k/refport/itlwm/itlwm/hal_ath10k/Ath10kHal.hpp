@@ -106,6 +106,8 @@ private:
     void releaseTargetWake();
     // 冷复位：拉高/拉低 SOC_GLOBAL_RESET
     bool coldResetTarget();
+    // detach 前将 target 保持在 SOC_GLOBAL_RESET 中，阻断固件 DMA。
+    bool quiesceTargetForTeardown();
     // 读取 SOC_CHIP_ID；返回 false 表示不可读
     bool readChipIdValue(UInt32 &value);
     // 判断读到的是否为哨兵值（芯片未就绪）
