@@ -1383,3 +1383,21 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   保持 host-owned 并隔离，不能丢失 ID 或提前回收。
 - 当前环境未执行单测或 Sequoia 生产构建。RX recycle 继续关闭，Native Wi-Fi
   A-MSDU 继续 fail-closed。
+
+
+## PADDR 生产路径接入有序队列（2026-12-02）
+
+- 生产 HAL 已将 retry-only 的 `RXPendingQueue` 替换为
+  `RXOrderedQueue`。每条通过解析的 PADDR indication 先形成有界 work batch，
+  在 ownership 变化前完成队列预检，再整批转为 host-owned 并按 indication
+  原始顺序入队。
+- 删除 ready entry 直接处理的 fast path。最初已 DONE 与尚未 DONE 的成员
+  全部经过同一队列和 worker。worker 同步 pool 后只 peek 队首；只有精确的
+  ID/status/length 项处理完成后才 commit。队首未 DONE 或 ownership 不一致时
+  保留原位并阻塞所有后续成员，等待下一次 RX pump 或 ring reset。
+- 队列预检/容量异常时 fail-closed：有效返回批次转为 host-owned 后隔离，
+  不部分交付；预检后出现不应发生的入队失败也保留 host ownership。
+- RX recycle 仍关闭。未来若启用 recycle，repost 失败时保留 host ownership，
+  不会因重试而重复向网络栈交付同一帧。
+- 本次建立的是 PADDR entry 顺序，不代表 A-MSDU 整组验证/交付已实现；
+  Native Wi-Fi non-standalone 仍丢弃。单测、构建和真机验证尚未执行。
