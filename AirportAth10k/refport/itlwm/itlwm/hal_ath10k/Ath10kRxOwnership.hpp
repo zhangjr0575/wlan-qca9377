@@ -76,6 +76,25 @@ public:
         return true;
     }
 
+    // Validate the complete batch before changing any ownership bit.
+    bool repostBatch(const uint16_t *ids, uint32_t count) {
+        if (!ids || count == 0 || count > BufferCount)
+            return false;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t id = ids[i];
+            if (id >= BufferCount || firmwareOwned_[id])
+                return false;
+            for (uint32_t j = 0; j < i; ++j)
+                if (ids[j] == ids[i])
+                    return false;
+        }
+        for (uint32_t i = 0; i < count; ++i)
+            firmwareOwned_[ids[i]] = true;
+        firmwareOwnedCount_ += count;
+        hostOwnedCount_ -= count;
+        return true;
+    }
+
     uint32_t firmwareOwnedCount() const { return firmwareOwnedCount_; }
     uint32_t hostOwnedCount() const { return hostOwnedCount_; }
     uint32_t bufferCount() const { return BufferCount; }
