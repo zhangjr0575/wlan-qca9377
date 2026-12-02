@@ -159,3 +159,30 @@ separate opt-in test build enable bounded refill. Sustained bidirectional
 traffic, DHCP/ARP, and a long-duration run are acceptance gates; a successful
 compile or ownership unit test alone is not RX validation.
 
+
+## Index publication ambiguity hardening (2026-12-02)
+
+A second review of the concrete DMA wrapper confirmed that
+`Ath10kDMABuffer::syncForDevice()` delegates to
+`IODMACommand::synchronize(kIODirectionOut)` and returns only a boolean. The
+wrapper does not establish whether a failed synchronization leaves the staged
+producer index invisible to the device. A generic retry after this failure
+would therefore be unsafe.
+
+The refill publisher contract now returns an explicit
+`RXIndexSyncResult`:
+
+- `Published`: device visibility is confirmed; the FIFO and ownership may be
+  committed.
+- `NotVisible`: the publisher can prove the staged index was not published;
+  retry is permitted.
+- `Uncertain`: visibility cannot be determined; the refill FIFO is poisoned.
+  It retains its IDs and host ownership, rejects further enqueue/peek/commit,
+  and can only be re-armed after a confirmed RX ring reset.
+
+The host fake publisher covers both a provably-not-visible failure followed by
+a successful retry, and an ambiguous failure that quarantines the queue.
+This deliberately does not pretend that the current IOKit DMA wrapper can
+produce `NotVisible`; any future production adapter must report
+`Uncertain` on an unqualified sync failure. The refill helper remains
+unintegrated and RX recycle remains disabled.
