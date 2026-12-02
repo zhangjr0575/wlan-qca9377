@@ -1292,3 +1292,11 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   SNAP/LLC 含 DA/SA/length + RFC1042 LLC/SNAP，不能原样当 Ethernet-II 交给
   BSD `if_input`。新增四种格式映射单测（尚未执行）；固件实际 descriptor
   偏移、A-MSDU 分组和 SNAP/LLC 转换仍待真机/完整协议验证。
+
+- 进一步对照 Linux `ath10k_htt_rx_extract_amsdu()` 确认普通 PADDR 的
+  A-MSDU 分组依据是 RX descriptor `msdu_end.info0.LAST_MSDU`，每个
+  indication 可能包含多个 A-MSDU；这与 monitor-mode chained buffer
+  使用 PADDR entry `reserved/last_frag` 完全不同。当前 HAL 仍逐 entry
+  独立 dispatch，聚合帧语义尚未闭环。下一步必须先精确定位 QCA9377
+  `msdu_end.info0` descriptor offset，再做 group ownership/rollback；
+  不允许据此贸然打开 recycle。
