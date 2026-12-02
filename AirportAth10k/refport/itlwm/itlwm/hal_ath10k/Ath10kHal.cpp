@@ -10235,6 +10235,9 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
         return;
     }
     const UInt32 count = indication.count;
+    // Count firmware-returned MSDUs once per indication, not on each worker
+    // retry (a not-DONE head may be examined by several RX pump iterations).
+    rxPaddrMsdus += count;
     if (indication.fragment)
         ++rxPaddrFragmentInds;
     if (indication.offload) {
@@ -10309,7 +10312,7 @@ bool Ath10kHal::
 serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
 {
     // Each PADDR entry is an MSDU descriptor, not necessarily a whole MPDU.
-    ++rxPaddrMsdus;
+    // rxPaddrMsdus is accounted at indication admission, not on worker retries.
     rxLastStatus = status;
     if (!httRxOwnership.isHostOwned(id)) {
         ++rxPaddrOwnershipErrors;
