@@ -433,3 +433,31 @@ A source-level audit of the production HAL established the following facts:
   confirmation of the macOS IO80211/net80211 contract or an explicit safe
   adaptation. Do not synthesize a concatenated 802.11 frame without verifying
   the firmware payload layout and macOS receive semantics.
+
+
+## A-MSDU accumulator hardening and receive-stack contract (2026-12-02)
+
+- Hardened `RXAMSDUGroup`: zero-length members are rejected; all members in
+  one group must have the same decapsulation format; format mismatch clears
+  the entire partial group. Added tests for both rejection cases.
+- The OpenBSD-derived net80211 receive path used by itlwm handles a native
+  802.11 A-MSDU by examining the QoS A-MSDU-present bit in the MPDU header and
+  parsing the aggregate's serialized subframes in `ieee80211_amsdu_decap()`.
+  It does not expose Linux mac80211's per-MSDU `RX_FLAG_AMSDU_MORE` /
+  `RX_FLAG_ALLOW_SAME_PN` receive metadata contract.
+- Therefore the current `deliverRx80211Frame()` path cannot safely accept
+  firmware-split A-MSDU members as ordinary independent Native Wi-Fi frames,
+  nor can the HAL safely concatenate them without proving each PADDR member's
+  exact header/payload layout and preserving the original MPDU QoS/sequence/
+  security metadata. Keep non-standalone Native Wi-Fi members fail-closed.
+- The current PADDR worker also dispatches immediately-ready entries directly
+  while not-DONE entries enter `RXPendingQueue` for later retry. That permits
+  later ready entries to overtake an earlier pending entry. A future group
+  integration must first replace this split fast-path/retry behavior with one
+  ordered per-buffer work queue (or equivalent sequence-preserving transaction
+  queue), then gate group delivery on every member being DONE, synchronized,
+  validated, and ownership-safe. The present helper alone does not solve that
+  production ordering problem.
+- Ethernet-II members remain candidates for per-MSDU BSD input only after the
+  complete group has passed validation. No production grouping or recycling
+  was enabled in this change.
