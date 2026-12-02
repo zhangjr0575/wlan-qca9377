@@ -287,3 +287,17 @@ A source-level audit of the production HAL established the following facts:
   生产 dispatch 与单测共用，覆盖普通 entry、per-entry discard bit、
   indication offload bit 及两者同时存在的情况。offload entry 不会进入
   普通帧投递；当前 recycle 仍关闭，因此 buffer 保持 host-owned。
+
+
+## PADDR diagnostic unit correction (2026-12-02)
+
+- Linux `ath10k_htt_rx_pop_paddr32_list()` iterates the indication's
+  `msdu_count` and each PADDR descriptor is one MSDU entry. In monitor-mode
+  A-MSDU handling, one logical MSDU can additionally consume chained fragment
+  buffers; therefore counting each PADDR entry as a complete MPDU is not
+  semantically justified.
+- Renamed the HAL counter/diagnostic from `rxPaddrMpdus` /
+  `ath10k-rx-paddr-mpdus` to `rxPaddrMsdus` /
+  `ath10k-rx-paddr-msdus`. PADDR dispatch no longer increments the generic
+  `rxMpdus` counter; that counter remains associated with the legacy MPDU
+  indication path.
