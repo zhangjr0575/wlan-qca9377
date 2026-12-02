@@ -2,6 +2,46 @@
 #include "TestHarness.hpp"
 #include "Ath10kRxOwnership.hpp"
 
+struct FakeRXRefillPublisher {
+    uint16_t ring[8]{};
+    uint32_t ringWriteCount = 0;
+    uint32_t ringSyncCount = 0;
+    uint32_t indexWriteCount = 0;
+    uint32_t indexSyncCount = 0;
+    uint32_t stagedIndex = 0;
+    uint32_t visibleIndex = 0;
+    bool failRingSync = false;
+    bool failIndexSync = false;
+
+    bool canPublish(const uint16_t *, uint32_t count,
+                    uint32_t, uint32_t entries) const {
+        return count <= entries;
+    }
+    bool writeRing(const uint16_t *ids, uint32_t count,
+                   uint32_t start, uint32_t entries) {
+        ++ringWriteCount;
+        for (uint32_t i = 0; i < count; ++i)
+            ring[(start + i) & (entries - 1u)] = ids[i];
+        return true;
+    }
+    bool syncRing() {
+        ++ringSyncCount;
+        return !failRingSync;
+    }
+    bool writeIndex(uint32_t index) {
+        ++indexWriteCount;
+        stagedIndex = index;
+        return true;
+    }
+    bool syncIndex() {
+        ++indexSyncCount;
+        if (failIndexSync)
+            return false; // fake contract: failed sync is not device-visible
+        visibleIndex = stagedIndex;
+        return true;
+    }
+};
+
 void testRxOwnership() {
     Ath10k::RXBufferOwnership<8> owners;
     CHECK_EQ(owners.bufferCount(), 8u);
@@ -91,5 +131,86 @@ void testRxOwnership() {
     CHECK(pending.push(2, 1));
     pending.clear();
     CHECK(pending.empty());
+
     CHECK(!pending.contains(2));
+
+    // Processed buffers wait in a separate FIFO; peeking is non-destructive.
+    Ath10k::RXBufferOwnership<8> refillOwners;
+    refillOwners.resetFirmwarePosted();
+    const uint16_t returned[] = {6, 7, 0, 1, 2};
+    CHECK(refillOwners.takeFirmwareBatch(returned, 5));
+    Ath10k::RXRefillQueue<8> refill;
+    CHECK(refill.push(6));
+    CHECK(refill.push(7));
+    CHECK(refill.push(0));
+    CHECK(refill.push(1));
+    CHECK(refill.push(2));
+    CHECK(!refill.push(6));
+    CHECK(!refill.push(8));
+    uint16_t peeked[3]{};
+    CHECK_EQ(refill.peekBatch(peeked, 3), 3u);
+    CHECK_EQ(peeked[0], 6u);
+    CHECK_EQ(peeked[1], 7u);
+    CHECK_EQ(peeked[2], 0u);
+    CHECK_EQ(refill.count(), 5u);
+    CHECK(refill.contains(6));
+
+    // Ring-sync failure must not commit queue, ownership, or producer index.
+    FakeRXRefillPublisher ringFail;
+    ringFail.failRingSync = true;
+    uint32_t producer = 7;
+    CHECK(!Ath10k::publishRXRefillBatch<8, 3>(
+        refill, refillOwners, ringFail, producer, 8));
+    CHECK_EQ(ringFail.ringSyncCount, 1u);
+    CHECK_EQ(ringFail.indexWriteCount, 0u);
+    CHECK_EQ(refill.count(), 5u);
+    CHECK(refillOwners.isHostOwned(6));
+    CHECK_EQ(refillOwners.hostOwnedCount(), 5u);
+    CHECK_EQ(producer, 7u);
+
+    // Index-sync failure is retryable only under the explicit fake DMA contract.
+    FakeRXRefillPublisher indexFail;
+    indexFail.failIndexSync = true;
+    CHECK(!Ath10k::publishRXRefillBatch<8, 2>(
+        refill, refillOwners, indexFail, producer, 8));
+    CHECK_EQ(indexFail.ringSyncCount, 1u);
+    CHECK_EQ(indexFail.indexSyncCount, 1u);
+    CHECK_EQ(indexFail.visibleIndex, 0u);
+    CHECK_EQ(refill.count(), 5u);
+    CHECK(refillOwners.isHostOwned(6));
+    CHECK_EQ(producer, 7u);
+
+    // Successful retry publishes in FIFO order, one sync per DMA object.
+    indexFail.failIndexSync = false;
+    CHECK(Ath10k::publishRXRefillBatch<8, 2>(
+        refill, refillOwners, indexFail, producer, 8));
+    CHECK_EQ(indexFail.ringSyncCount, 2u);
+    CHECK_EQ(indexFail.indexSyncCount, 2u);
+    CHECK_EQ(indexFail.ring[7], 6u);
+    CHECK_EQ(indexFail.ring[0], 7u);
+    CHECK_EQ(indexFail.visibleIndex, 1u);
+    CHECK_EQ(producer, 1u);
+    CHECK_EQ(refill.count(), 3u);
+    CHECK(refillOwners.isFirmwareOwned(6));
+    CHECK(refillOwners.isFirmwareOwned(7));
+    CHECK(refillOwners.isHostOwned(0));
+
+    // A second bounded batch wraps the queue and producer ring correctly.
+    CHECK(Ath10k::publishRXRefillBatch<8, 3>(
+        refill, refillOwners, indexFail, producer, 8));
+    CHECK_EQ(indexFail.ring[1], 0u);
+    CHECK_EQ(indexFail.ring[2], 1u);
+    CHECK_EQ(indexFail.ring[3], 2u);
+    CHECK_EQ(indexFail.ringSyncCount, 3u);
+    CHECK_EQ(indexFail.indexSyncCount, 3u);
+    CHECK_EQ(producer, 4u);
+    CHECK(refill.empty());
+    CHECK_EQ(refillOwners.hostOwnedCount(), 0u);
+    CHECK_EQ(refillOwners.firmwareOwnedCount(), 8u);
+
+    // Queue reset clears membership and supports reuse.
+    CHECK(refill.push(3));
+    refill.clear();
+    CHECK(refill.empty());
+    CHECK(!refill.contains(3));
 }
