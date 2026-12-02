@@ -505,3 +505,18 @@ A source-level audit of the production HAL established the following facts:
 - This change establishes per-entry indication ordering. It does not yet
   implement group-wide A-MSDU validation/delivery; Native Wi-Fi non-standalone
   members remain dropped. Tests/build/hardware validation have not been run.
+
+
+## RX recycle hard-disable guard (2026-12-02)
+
+- Production review found that `ath10k_rx_recycle=1` could still enable the
+  legacy per-buffer repost path even though the DMA index synchronization API
+  cannot distinguish a confirmed-not-visible failure from an ambiguous one.
+  In that case firmware may have observed a staged producer index while the
+  host retains ownership, so retrying or reusing the buffer is not proven safe.
+- The boot argument is now explicitly ignored (with a log message when set),
+  and `rxRecycleEnabled` is forced false. This closes the experimental opt-in
+  for both explicit-PADDR and legacy RX paths; it does not implement refill.
+- Re-enable only after production uses the bounded refill transaction with a
+  proven index-publication visibility/quiesce contract and reset recovery.
+  No build or test has been run for this change.
