@@ -1217,3 +1217,18 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 下一步：实现并测试保留 fragment 标志的 PADDR header parser，再对照
   ath10k fragment indication handler 追踪 buffer ownership；之后才决定
   bounded refill worker 的生产接入协议。
+
+## HTT PADDR fragment header parser and fail-closed handling (2026-12-02)
+
+- 新增纯逻辑 RXPaddrHeader/parser：校验 16-byte header、1..64 个地址项及
+  完整 indication 长度，并显式保留 header byte 9 bit 6 fragment 标志。
+- 生产 HAL 改用该 parser，不再单独读取 count；新增
+  ath10k-rx-paddr-fragment-indications 诊断计数。
+- fragment assembly 尚未实现前，对整个 fragment indication 中的地址项
+  fail-closed：按 discard 处理，不把单个 fragment 误交给 net80211 当作完整
+  802.11 MPDU。DONE 检查和 host ownership 流程仍然执行；若未来启用回收，
+  buffer 也只能在完成 CPU 侧处理后再进入回收路径。
+- 单测新增 null/短 header、count 0/超上限、截断地址列表、普通 indication
+  与 fragment bit 解析场景。测试代码已写入，但当前环境未执行。
+- 这会有意丢弃 fragmented RX 流量；并不代表已支持 802.11 fragmentation。
+  RX recycle 仍关闭，ring accounting 和 DMA index visibility 门槛仍未解除。
