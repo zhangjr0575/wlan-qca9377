@@ -154,6 +154,60 @@ void testRxMsduBoundary() {
     CHECK(Ath10k::rxMsduIsStandalone(both | 0x40003fffu));
 }
 
+
+void testRxAMSDUGroup() {
+    using Result = Ath10k::RXAMSDUAppendResult;
+    Ath10k::RXAMSDUGroup<4> group;
+
+    // A standalone MSDU completes immediately and retains its metadata.
+    CHECK(group.append(7, 120, true, true) == Result::Complete);
+    CHECK_EQ(group.count(), 1u);
+    CHECK(group.member(0) != nullptr);
+    CHECK_EQ(group.member(0)->id, 7u);
+    CHECK_EQ(group.member(0)->length, 120u);
+    group.clear();
+
+    // FIRST and LAST may arrive in different PADDR indications.
+    CHECK(group.append(1, 100, true, false) == Result::Pending);
+    CHECK(group.append(2, 80, false, false) == Result::Pending);
+    CHECK(group.append(3, 60, false, true) == Result::Complete);
+    CHECK_EQ(group.count(), 3u);
+    CHECK_EQ(group.member(1)->id, 2u);
+    CHECK_EQ(group.member(2)->length, 60u);
+    group.clear();
+
+    // A completed group can be followed by another group in one indication.
+    CHECK(group.append(4, 64, true, false) == Result::Pending);
+    CHECK(group.append(5, 64, false, true) == Result::Complete);
+    group.clear();
+    CHECK(group.append(6, 72, true, true) == Result::Complete);
+    CHECK_EQ(group.count(), 1u);
+    group.clear();
+
+    // Continuation without FIRST, duplicate IDs, nested FIRST, and overflow
+    // fail closed and leave no partial group available for delivery.
+    CHECK(group.append(8, 80, false, true) == Result::Dropped);
+    CHECK(group.empty());
+    CHECK(group.append(9, 80, true, false) == Result::Pending);
+    CHECK(group.append(9, 70, false, true) == Result::Dropped);
+    CHECK(group.empty());
+    CHECK(group.append(10, 80, true, false) == Result::Pending);
+    CHECK(group.append(11, 80, true, false) == Result::Dropped);
+    CHECK(group.empty());
+
+    CHECK(group.append(12, 80, true, false) == Result::Pending);
+    CHECK(group.append(13, 80, false, false) == Result::Pending);
+    CHECK(group.append(14, 80, false, false) == Result::Pending);
+    CHECK(group.append(15, 80, false, false) == Result::Pending);
+    CHECK(group.append(16, 80, false, true) == Result::Dropped);
+    CHECK(group.empty());
+
+    // Explicit reset discards an incomplete cross-indication group.
+    CHECK(group.append(17, 80, true, false) == Result::Pending);
+    group.clear();
+    CHECK(group.empty());
+    CHECK(group.append(18, 80, false, true) == Result::Dropped);
+}
 void testRxPayloadWindow() {
     constexpr uint32_t bufferBytes = 2048;
     constexpr uint32_t payloadOffset = 300;
@@ -371,4 +425,4 @@ void testRxOwnership() {
     CHECK(!refill.contains(3));
 }
 
-int main() { testRxPaddrHeader(); testRxPaddrHeaderFlags(); testRxPaddrDiscardDecision(); testRxDecapFormat(); testRxMsduBoundary(); testRxPayloadWindow(); testRxOwnership(); return 0; }
+int main() { testRxPaddrHeader(); testRxPaddrHeaderFlags(); testRxPaddrDiscardDecision(); testRxDecapFormat(); testRxMsduBoundary(); testRxAMSDUGroup(); testRxPayloadWindow(); testRxOwnership(); return 0; }
