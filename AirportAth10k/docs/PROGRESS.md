@@ -1309,3 +1309,20 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   重组未实现前，PADDR 中非 standalone entry 不再单独交付，新增
   `ath10k-rx-paddr-non-standalone-drops` 计数；保留函数公共尾部，避免未来
   recycle 路径因提前 return 被绕过。测试尚未执行，RX recycle 仍关闭。
+
+
+## Bounded RX A-MSDU grouping primitive (2026-12-02)
+
+- 新增无动态分配的 `RXAMSDUGroup<MaxMembers>`，保存有序 buffer ID 与
+  `msdu_len`；支持 standalone、跨 PADDR indication 的 FIRST/continuation/LAST
+  分组，以及一个 indication 中连续出现的多个分组。
+- 对缺少 FIRST 的 continuation、嵌套 FIRST、重复 buffer ID、容量溢出统一
+  fail-closed，并清空部分成员，避免把不完整前缀误交付。完成组由调用方显式
+  clear 后才能接收下一组；ring reset/异常恢复也可清除未完成组。
+- 新增单测覆盖 standalone、跨 indication、连续多组、异常边界、重复 ID、
+  容量溢出和 reset。
+- 该 helper 目前仅是纯元数据状态机，尚未接入生产 PADDR dispatch。它要求
+  每个成员先通过 pool DMA sync 和 descriptor DONE 检查；生产接入前仍需实现
+  group-wide pending/retry、整组 ownership/rollback，并确认 Native Wi-Fi
+  与 Ethernet-II 两种 decap 的 macOS 交付契约。任何成员未就绪时整组不得
+  部分交付或回收。RX recycle 继续关闭；本环境未运行测试或构建。
