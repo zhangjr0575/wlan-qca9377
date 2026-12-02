@@ -330,6 +330,10 @@ void testRxOwnership() {
     const Ath10k::RXPendingBuffer orderedBatch[] = {
         {1, 1, 101}, {2, 1, 202}, {0, 8, 303}
     };
+    CHECK(ordered.canPushBatch(orderedBatch, 3));
+    CHECK(!ordered.canPushBatch(orderedBatch, 4));
+    const Ath10k::RXPendingBuffer alreadyQueued[] = {{1, 8, 999}};
+    CHECK(!ordered.canPushBatch(alreadyQueued, 1));
     CHECK(ordered.pushBatch(orderedBatch, 3));
     CHECK_EQ(ordered.count(), 3u);
     CHECK(!ordered.pushBatch(orderedBatch, 1)); // capacity, no partial insert
