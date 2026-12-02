@@ -1207,10 +1207,15 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   返回的 PADDR buffer，并维持 bounded fill-level，不能无条件填满 2048 槽。
   对照 Linux ath10k：refill 从共享 alloc_idx 继续追加，并明确限制 ring
   常驻填充量低于半环，避免 refill overrun。
-- 发现 PADDR parser 的格式注释已标明 indication header 的 f[9] bit 6
-  是 fragment flag，但当前 parser 只解析 count 与每个地址的 discard flag，
-  没有处理 indication-level fragment。碎片指示不能直接按普通完整 MPDU
-  交付或回收，必须先对齐 ath10k fragment indication 语义和 buffer 生命周期。
+- PADDR parser 保留了 f[9] bit 6 的 in-order frag 元数据。进一步对照
+  Linux ath10k_htt_rx_in_ord_ind() 后确认：该位会被记录/诊断，但 Linux
+  仍按普通 PADDR list + A-MSDU 路径处理，不应把它误判为“每个地址都是
+  不完整 802.11 MPDU”。生产 HAL 现在只按每个地址项自身的 discard flag
+  丢弃，保留 frag 元数据计数。
+- 另行发现 HTT type 0x0a RX_FRAG_IND 是完全独立的 legacy 消息格式，
+  Linux 有专用 buffer-pop/RAW/crypto/FCS handler。旧 HAL 将其误送进普通
+  RX_IND range parser；现改为 fail-closed 计数丢弃，避免按错误布局解析。
+  专用 handler 和隐式 ring buffer lifetime 尚未实现，因此仍不宣称支持该消息。
 - 本轮只补充基于生产代码与 Linux ath10k 源码的审查结论，没有猜测性修改
   producer/consumer 算法，没有启用 RX recycle，也没有部署 EFI。测试与
   Sequoia 构建未在本环境执行。
