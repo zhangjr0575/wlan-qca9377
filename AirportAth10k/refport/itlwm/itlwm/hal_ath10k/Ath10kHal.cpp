@@ -12127,7 +12127,7 @@ detach(IOPCIDevice *device)
     restoreASPM();
     if (!quiesceTargetForTeardown()) {
         // 设备级 DMA 停止无法确认时，绝不执行 ifdetach/releaseAll 或 BAR unmap。
-        IOLog("Ath10kHal: detach aborted; target DMA quiesce unconfirmed, resources retained\\n");
+        IOLog("Ath10kHal: detach aborted; target DMA quiesce unconfirmed, resources retained\n");
         return;
     }
     // 无 DMA ownership 时仍按常规释放 SOC_WAKE；成功复位时 helper 已清除此标志，
