@@ -4681,7 +4681,7 @@ runHTTRxSetup()
     }
     httSetupStage = 2;
     // RX_RING_CFG is now submitted successfully: firmware owns the posted pool.
-    rxPaddrPending.clear();
+    rxPaddrOrdered.clear()
     httRxOwnership.resetFirmwarePosted();
 
     // 3) AGGR_CFG
@@ -7966,7 +7966,7 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-paddr-recycled", rxPaddrRecycled);
     publishNumber(service, "ath10k-rx-paddr-recycle-failures", rxPaddrRecycleFailures);
     publishNumber(service, "ath10k-rx-paddr-pool-sync-failures", rxPaddrPoolSyncFailures);
-    publishNumber(service, "ath10k-rx-paddr-pending", rxPaddrPending.count());
+    publishNumber(service, "ath10k-rx-paddr-pending", rxPaddrOrdered.count());
     publishNumber(service, "ath10k-rx-paddr-pending-high", rxPaddrPendingHigh);
     publishNumber(service, "ath10k-rx-paddr-pending-retries", rxPaddrPendingRetries);
     publishNumber(service, "ath10k-rx-paddr-pending-drops", rxPaddrPendingDrops);
@@ -10147,7 +10147,7 @@ repostHttRxRing()
         ++rxRingReposts;
         return false;
     }
-    rxPaddrPending.clear();
+    rxPaddrOrdered.clear()
     httRxOwnership.resetFirmwarePosted();
     ++rxRingReposts;
     IOLog("Ath10kHal: HTT RX ring reposted after vdev start (#%u)\n", rxRingReposts);
@@ -10194,37 +10194,28 @@ serviceHttRxIndication(const UInt8 *f, UInt32 bytes)
 //   f+10   peer id
 //   f+14   地址条数
 //   f+16   起每 8 字节：[u32 addr][u16 msdu_len][u8 fw_desc][u8 reserved]；fw_desc bit0 = discard
-bool Ath10kHal::
-queueRxPaddrRetry(UInt32 id, UInt32 status, UInt32 msduLength)
-{
-    if (!rxPaddrPending.push(id, static_cast<UInt8>(status), static_cast<UInt16>(msduLength))) {
-        ++rxPaddrPendingDrops;
-        ++rxDropped;
-        return false;
-    }
-    const UInt32 pending = rxPaddrPending.count();
-    if (pending > rxPaddrPendingHigh)
-        rxPaddrPendingHigh = pending;
-    return true;
-}
-
 void Ath10kHal::
 retryPendingRxPaddr()
 {
-    if (rxPaddrPending.empty() || !httRxPool.allocated())
+    if (rxPaddrOrdered.empty() || !httRxPool.allocated())
         return;
+    // One coherent pool sync covers this ordered work list. On failure,
+    // retain the exact head and every later entry for the next RX pump.
     if (!httRxPool.syncFromDevice()) {
         ++rxPaddrPoolSyncFailures;
         return;
     }
 
-    const UInt32 retryCount = rxPaddrPending.count();
-    for (UInt32 i = 0; i < retryCount; ++i) {
-        Ath10k::RXPendingBuffer item{};
-        if (!rxPaddrPending.pop(item))
-            break;
+    Ath10k::RXPendingBuffer item{};
+    while (rxPaddrOrdered.peek(item)) {
         ++rxPaddrPendingRetries;
-        serviceOneRxPaddr(item.id, item.status, item.msduLength);
+        if (!serviceOneRxPaddr(item.id, item.status, item.msduLength))
+            break; // not-DONE/uncertain head blocks every later entry
+        if (!rxPaddrOrdered.commitHead(item)) {
+            ++rxPaddrOwnershipErrors;
+            ++rxDropped;
+            break;
+        }
     }
 }
 
@@ -10255,8 +10246,7 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
     // ath10k removes each returned paddr from its live-buffer lookup; a stale
     // or repeated address must not be delivered or posted a second time.
     UInt16 ids[64]{};
-    UInt16 lengths[64]{};
-    UInt8 statuses[64]{};
+    Ath10k::RXPendingBuffer work[64]{};
     for (UInt32 n = 0; n < count; ++n) {
         Ath10k::RXPaddrEntry entry{};
         if (!Ath10k::parseRXPaddrEntry(f, bytes, n, entry)) {
@@ -10274,41 +10264,48 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
             return;
         }
         ids[n] = static_cast<UInt16>(id);
-        lengths[n] = entry.msduLength;
-        // Offload payloads have a distinct Linux ath10k processing path.
-        // Until that path is implemented, keep ownership handling but fail closed.
-        statuses[n] = Ath10k::rxPaddrEntryDiscarded(
+        const UInt8 status = Ath10k::rxPaddrEntryDiscarded(
             indication.offload, entry.firmwareDescriptor) ? 8u : 1u;
+        work[n] = {static_cast<UInt16>(id), status, entry.msduLength};
     }
 
+    // Preflight the complete ordered batch before changing ownership. If
+    // this invariant fails, mark any genuinely returned buffers host-owned
+    // and quarantine them; never dispatch a partial or reordered prefix.
+    if (!rxPaddrOrdered.canPushBatch(work, count)) {
+        if (httRxOwnership.takeFirmwareBatch(ids, count)) {
+            ++rxPaddrPendingDrops;
+            rxDropped += count;
+        } else {
+            ++rxPaddrOwnershipErrors;
+            rxDropped += count;
+        }
+        return;
+    }
     if (!httRxOwnership.takeFirmwareBatch(ids, count)) {
         ++rxIndBad;
         ++rxPaddrOwnershipErrors;
         rxDropped += count;
-        IOLog("Ath10kHal: HTT PADDR duplicate/stale ownership batch rejected count=%u fw-owned=%u host-owned=%u\n",
+        IOLog("Ath10kHal: HTT PADDR duplicate/stale ownership batch rejected count=%u fw-owned=%u host-owned=%u\\n",
               count, httRxOwnership.firmwareOwnedCount(),
               httRxOwnership.hostOwnedCount());
         return;
     }
-
-    // One indication can return multiple buffers. Synchronize the pool
-    // once for the complete ownership batch, not once per individual buffer.
-    if (!httRxPool.syncFromDevice()) {
-        ++rxPaddrPoolSyncFailures;
-        for (UInt32 n = 0; n < count; ++n) {
-            (void)queueRxPaddrRetry(ids[n], statuses[n], lengths[n]);
-        }
-        return; // keep the batch host-owned and retry after a later pump.
+    // In the serialized RX pump, insertion cannot fail after successful
+    // preflight. A violation leaves buffers host-owned and permanently withheld.
+    if (!rxPaddrOrdered.pushBatch(work, count)) {
+        ++rxPaddrPendingDrops;
+        ++rxPaddrOwnershipErrors;
+        rxDropped += count;
+        return;
     }
-
-    for (UInt32 n = 0; n < count; ++n) {
-        // Linux's in-order path uses the per-entry msdu_len as payload length;
-        // fw_desc bit 0 is the per-entry discard indication.
-        serviceOneRxPaddr(ids[n], statuses[n], lengths[n]);
-    }
+    const UInt32 pending = rxPaddrOrdered.count();
+    if (pending > rxPaddrPendingHigh)
+        rxPaddrPendingHigh = pending;
+    retryPendingRxPaddr();
 }
 
-void Ath10kHal::
+bool Ath10kHal::
 serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
 {
     // Each PADDR entry is an MSDU descriptor, not necessarily a whole MPDU.
@@ -10317,7 +10314,7 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
     if (!httRxOwnership.isHostOwned(id)) {
         ++rxPaddrOwnershipErrors;
         ++rxDropped;
-        return;
+        return false; // ownership mismatch quarantines this ordered head
     }
     // The complete PADDR indication's pool sync happened before this
     // per-buffer dispatch, so descriptor reads share one coherent snapshot.
@@ -10328,8 +10325,7 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
     if (!(Ath10k::wmiReadLE32(buf + 4) & 0x80000000u)) {
         ++rxNotDone;
         ++rxPaddrNotDone;
-        (void)queueRxPaddrRetry(id, status, msduLength);
-        return;
+        return false; // do not pop or move the unready head
     }
 
     // QCA9377 uses qca988x_rx_desc_ops (RX descriptor v1). The
@@ -10439,6 +10435,7 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
         httRxWriteIdx = nextWrite;
         ++rxPaddrRecycled;
     }
+    return true; // caller may now commit this exact queue head
 }
 
 void Ath10kHal::
@@ -11565,7 +11562,7 @@ attach(IOPCIDevice *device)
     rxPaddrOwnershipErrors = rxPaddrNotDone = rxPaddrRecycled = 0;
     rxPaddrRecycleFailures = 0;
     rxPaddrPoolSyncFailures = 0;
-    rxPaddrPending.clear();
+    rxPaddrOrdered.clear()
     rxPaddrPendingRetries = rxPaddrPendingDrops = rxPaddrPendingHigh = 0;
     lastScanRoundEndTick = 0;
     fastScanCompletions = 0;
