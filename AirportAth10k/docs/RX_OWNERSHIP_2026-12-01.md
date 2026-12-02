@@ -264,3 +264,9 @@ A source-level audit of the production HAL established the following facts:
 - 单测覆盖最小长度前/正好边界、最大 payload window、超出 1 byte、
   offset 超过 buffer 及 buffer 小于 offset。测试代码已更新但尚未执行；
   不代表生产构建或真机 RX 已通过。
+
+- 进一步消除 RX payload 起点的重复常量：`kHTTRxPayloadOffset` 现在从
+  RX_RING_CFG 的 `msdu_payload_offset` 项（75 个 4-byte word）定义，并以
+  `static_assert` 保证与实际提交给固件的 descriptor offset 一致；
+  PADDR 和 legacy RX dispatch 均使用该常量，避免固件 descriptor layout
+  与 host payload pointer 漂移。
