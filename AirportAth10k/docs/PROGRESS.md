@@ -1263,3 +1263,7 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   的单测。当前执行环境不能运行 macOS/Xcode 构建；该测试尚未执行。
 - 未修改 RX descriptor layout、FCS/decap 语义或 A-MSDU 处理；RX recycle
   仍关闭，未部署 EFI。
+
+- 同步将运行时 RX payload 指针改为引用 RX_RING_CFG 的
+  `msdu_payload_offset`（75 × 4 = 300 bytes），并添加编译期断言；
+  PADDR 与 legacy RX 路径不再各自硬编码 `buf + 300`。
