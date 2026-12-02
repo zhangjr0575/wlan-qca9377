@@ -197,12 +197,10 @@ production-sequoia:
 check-production: production-sequoia
 
 tests: $(TEST_BIN) $(SUPP_TEST_BIN)
-	@echo "Run: $(TEST_BIN)"
-	@echo "Run: $(SUPP_TEST_BIN)"
-
-check: tests kext probe bootprobe v2 check-production
 	$(TEST_BIN)
 	$(SUPP_TEST_BIN)
+
+check: $(TEST_BIN) $(SUPP_TEST_BIN) kext probe bootprobe v2 check-production
 	sh scripts/check-kernel-crypto.sh
 	sh scripts/check-hal-headers.sh
 	sh scripts/check-bmi-build.sh
