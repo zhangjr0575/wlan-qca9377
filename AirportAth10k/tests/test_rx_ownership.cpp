@@ -42,6 +42,32 @@ struct FakeRXRefillPublisher {
     }
 };
 
+void testRxPaddrHeader() {
+    uint8_t frame[16 + 8 * 2]{};
+    Ath10k::RXPaddrHeader header{};
+
+    CHECK(!Ath10k::parseRXPaddrHeader(nullptr, sizeof(frame), header));
+    CHECK(!Ath10k::parseRXPaddrHeader(frame, 15, header));
+
+    // Count is little-endian at bytes 14..15; fragment is indication byte 9 bit 6.
+    frame[14] = 2;
+    frame[15] = 0;
+    CHECK(!Ath10k::parseRXPaddrHeader(frame, sizeof(frame) - 1, header));
+    CHECK(Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
+    CHECK_EQ(header.count, 2u);
+    CHECK(!header.fragment);
+
+    frame[9] = 0x40;
+    CHECK(Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
+    CHECK(header.fragment);
+
+    frame[14] = 0;
+    frame[15] = 0;
+    CHECK(!Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
+    frame[14] = 65;
+    CHECK(!Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
+}
+
 void testRxOwnership() {
     Ath10k::RXBufferOwnership<8> owners;
     CHECK_EQ(owners.bufferCount(), 8u);
@@ -242,3 +268,5 @@ void testRxOwnership() {
     CHECK(refill.empty());
     CHECK(!refill.contains(3));
 }
+
+int main() { testRxPaddrHeader(); testRxOwnership(); return 0; }
