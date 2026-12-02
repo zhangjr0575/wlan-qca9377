@@ -406,3 +406,30 @@ A source-level audit of the production HAL established the following facts:
   target net80211/BSD delivery contract for each decap format is established.
   RX recycle remains disabled; tests/build have not been run in this
   environment.
+
+
+## A-MSDU delivery contract audit (2026-12-02)
+
+- Linux ath10k does not concatenate normal in-order A-MSDU members into one
+  synthetic 802.11 frame. It extracts each MSDU and passes members to mac80211
+  in order. The Linux path sets `RX_FLAG_AMSDU_MORE` on every member except
+  the last and `RX_FLAG_ALLOW_SAME_PN` on subsequent members so duplicate /
+  replay handling understands that the subframes share MPDU sequence and PN.
+  References: Linux
+  [ath10k htt_rx.c](https://github.com/torvalds/linux/blob/master/drivers/net/wireless/ath/ath10k/htt_rx.c)
+  and
+  [mac80211 RX flags](https://www.kernel.org/doc/html/latest/driver-api/80211/mac80211.html).
+- The current macOS HAL calls its normal 802.11 input path once per frame and
+  has no verified equivalent of those Linux per-subframe RX metadata flags.
+  Therefore simply forwarding every Native Wi-Fi member as an independent
+  ordinary 802.11 frame is not yet proven correct; net80211 may apply duplicate
+  sequence / replay checks without knowing the members belong to one A-MSDU.
+- Ethernet-II decap entries are individual Ethernet frames and can ultimately
+  use the BSD input path individually, but group completion and all-member
+  readiness must still be enforced before dispatch to avoid partial delivery
+  when a later member is malformed or unavailable.
+- The accumulator now retains each member's decap-format value along with its
+  buffer ID and length. Native Wi-Fi A-MSDU delivery remains blocked pending
+  confirmation of the macOS IO80211/net80211 contract or an explicit safe
+  adaptation. Do not synthesize a concatenated 802.11 frame without verifying
+  the firmware payload layout and macOS receive semantics.
