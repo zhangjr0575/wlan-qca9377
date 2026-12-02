@@ -306,8 +306,8 @@ private:
     void serviceOneRxMpdu(UInt32 status);
     // M1-d3：固件实际用的是 explicit paddr 模式（HTT 0x12），按地址 id 投递
     void serviceHttRxPaddr(const UInt8 *f, UInt32 bytes);
-    void serviceOneRxPaddr(UInt32 id, UInt32 status);
-    bool queueRxPaddrRetry(UInt32 id, UInt32 status);
+    void serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength);
+    bool queueRxPaddrRetry(UInt32 id, UInt32 status, UInt32 msduLength);
     void retryPendingRxPaddr();
     bool deliverRx80211Frame(const UInt8 *frame, UInt32 length);
     bool deliverRxEthernetFrame(const UInt8 *frame, UInt32 length);
