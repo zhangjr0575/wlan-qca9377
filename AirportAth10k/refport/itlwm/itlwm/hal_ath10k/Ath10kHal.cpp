@@ -10316,8 +10316,7 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
         ++rxDropped;
         return false; // ownership mismatch quarantines this ordered head
     }
-    // The complete PADDR indication's pool sync happened before this
-    // per-buffer dispatch, so descriptor reads share one coherent snapshot.
+    // The ordered worker synchronized the pool before examining this head.
     auto *pool = static_cast<UInt8 *>(httRxPool.virtualAddress());
     const UInt8 *buf = pool + static_cast<UInt64>(id) * Ath10k::kHTTRxBufferBytes;
     // An indication alone does not permit reusing the DMA buffer. Require the
@@ -10402,7 +10401,7 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
         if (!httRxRing.allocated() || !httRxIndex.allocated() ||
             !httRxOwnership.isHostOwned(id)) {
             ++rxPaddrRecycleFailures;
-            return;
+            return true; // retain host ownership; do not redeliver this frame
         }
 
         const UInt32 mask = Ath10k::kHTTRingEntries - 1u;
@@ -10418,19 +10417,19 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
         OSSynchronizeIO();
         if (!httRxRing.syncForDevice()) {
             ++rxPaddrRecycleFailures;
-            return;
+            return true; // retain host ownership; do not redeliver this frame
         }
         Ath10k::htcWriteLE32(static_cast<UInt8 *>(httRxIndex.virtualAddress()),
                              nextWrite);
         OSSynchronizeIO();
         if (!httRxIndex.syncForDevice()) {
             ++rxPaddrRecycleFailures;
-            return;
+            return true; // retain host ownership; do not redeliver this frame
         }
         if (!httRxOwnership.repostToFirmware(id)) {
             ++rxPaddrOwnershipErrors;
             ++rxPaddrRecycleFailures;
-            return;
+            return true; // retain host ownership; do not redeliver this frame
         }
         httRxWriteIdx = nextWrite;
         ++rxPaddrRecycled;
