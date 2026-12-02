@@ -1124,7 +1124,7 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 限制：DONE 未就绪或 pool sync 失败的 buffer 会进入固定容量、按 ID 去重的
   pending FIFO，在后续 WMI pump 中重试；若 RX pump 退出则仍留在 host-owned，
   不会提前归还 DMA。当前 recycle 仍是逐 buffer append，不是 Linux 式 bounded
-  batch refill；PADDR fragment/chained buffer 与 A-MSDU 语义仍待单独实现。故不得
+  batch refill；PADDR chained-buffer/A-MSDU 语义及独立 legacy RX_FRAG_IND handler 仍待实现。故不得
   启用 recycle 实验开关或据此宣称持续 RX 已通。
 - 详细记录：[RX ownership review](RX_OWNERSHIP_2026-12-01.md)。
 
@@ -1219,9 +1219,11 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 本轮只补充基于生产代码与 Linux ath10k 源码的审查结论，没有猜测性修改
   producer/consumer 算法，没有启用 RX recycle，也没有部署 EFI。测试与
   Sequoia 构建未在本环境执行。
-- 下一步：实现并测试保留 fragment 标志的 PADDR header parser，再对照
-  ath10k fragment indication handler 追踪 buffer ownership；之后才决定
-  bounded refill worker 的生产接入协议。
+- 后续：针对独立 legacy RX_FRAG_IND，先确认当前 QCA9377 固件是否会发送该
+  消息及其 implicit-ring 消费语义；若确实使用，再实现专用 buffer-pop、RAW/
+  crypto/FCS 处理并补齐 ownership 测试。PADDR 的 frag 元数据已按 Linux
+  in-order 路径处理，不再把它当作整批丢弃条件。随后继续审计 PADDR entry
+  的 MSDU length、buffer chaining/A-MSDU 和 bounded refill 接入前提。
 
 ## HTT PADDR frag metadata parser and RX_FRAG_IND separation (2026-12-02)
 
