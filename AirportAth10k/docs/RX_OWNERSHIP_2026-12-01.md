@@ -220,6 +220,19 @@ A source-level audit of the production HAL established the following facts:
   RX_IND range parser; it now fails closed and counts the unsupported event
   rather than interpreting an unrelated layout as an RX range list. Full
   handling still requires implementing the dedicated buffer-pop/lifetime path.
+- The 8-byte PADDR entries follow Linux `htt_rx_in_ord_msdu_desc` layout:
+  `u32 msdu_paddr`, `u16 msdu_len`, `u8 fw_desc`, `u8 reserved`. The production
+  discard test is bit 0 of `fw_desc` (entry byte 6), not a separate RSSI byte;
+  the HAL comment was corrected accordingly. The HAL currently validates and
+  uses the address and discard bit but does not yet validate `msdu_len` against
+  the RX descriptor length.
+- Linux's PADDR path also uses `msdu_len` when constructing each received MSDU,
+  reads `rx_desc->frag_info.ring2_more_count` to collect chained buffers, and
+  groups MSDUs until `RX_MSDU_END_INFO0_LAST_MSDU` marks the end of an A-MSDU.
+  The current HAL dispatches each returned address independently and has not
+  implemented those chain/A-MSDU lifetime rules. This is a separate RX data
+  correctness blocker even though the indication-level frag bit is no longer
+  treated as a blanket discard condition.
 - Refill integration remains blocked until returned-buffer-to-ring-slot
-  accounting, index publication visibility, and fragment/chained-buffer
-  lifetime are all proven. RX recycle remains disabled.
+  accounting, index publication visibility, per-entry length validation, and
+  chained-buffer/A-MSDU lifetime are all proven. RX recycle remains disabled.
