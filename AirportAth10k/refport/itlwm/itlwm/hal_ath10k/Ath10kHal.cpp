@@ -12064,6 +12064,12 @@ detach(IOPCIDevice *device)
     }
     for (UInt32 i = 0; i < 500 && scanWorkRunning; ++i)
         IOSleep(10);
+    if (scanWorkRunning) {
+        // Fail closed：扫描 worker 仍可能访问 WMI/CE/DMA 与 net80211 状态；
+        // 不允许继续 ifdetach 或 releaseAll()，避免释放其正在使用的资源。
+        IOLog("Ath10kHal: detach aborted scan-worker still running; DMA not released\\n");
+        return;
+    }
 
     // 拆除前释放唤醒、恢复 ASPM（保持断言的那份由这里收尾）
     if (ic.ic_event_handler && driverReadySent && !shuttingDown)
