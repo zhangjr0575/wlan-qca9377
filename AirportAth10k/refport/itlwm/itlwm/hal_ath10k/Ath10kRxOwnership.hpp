@@ -121,6 +121,27 @@ inline RXDecapFormat rxDecapFormatFromInfo(uint32_t msduStartInfo)
     return static_cast<RXDecapFormat>((msduStartInfo >> 8) & 0x3u);
 }
 
+struct RXMsduBoundary {
+    bool first = false;
+    bool last = false;
+};
+
+// rx_msdu_end_common.info0: FIRST_MSDU=bit 14, LAST_MSDU=bit 15.
+// A descriptor is a complete non-aggregated MSDU only when both are set.
+inline RXMsduBoundary parseRXMsduBoundary(uint32_t info0)
+{
+    RXMsduBoundary boundary{};
+    boundary.first = (info0 & (1u << 14)) != 0;
+    boundary.last = (info0 & (1u << 15)) != 0;
+    return boundary;
+}
+
+inline bool rxMsduIsStandalone(uint32_t info0)
+{
+    const RXMsduBoundary boundary = parseRXMsduBoundary(info0);
+    return boundary.first && boundary.last;
+}
+
 struct RXPaddrHeader {
     uint16_t count = 0;
     bool offload = false;
