@@ -366,7 +366,7 @@ A source-level audit of the production HAL established the following facts:
   The project programs the legacy RX descriptor-v1 offsets using the
   `htt_rx_ring_rx_desc_offsets` order from Linux `htt.h`; in that order
   `msdu_end_offset` is word 10 (40 bytes). In `rx_msdu_end_common`,
-  `info0) follows the two 16-bit checksums, key-id, classification byte,
+  `info0` follows the two 16-bit checksums, key-id, classification byte,
   and 10-byte WAPI PN, placing `info0` at descriptor byte offset 56.
 - Added named constants and a compile-time assertion that the field remains
   inside the programmed descriptor area before payload offset 300.
@@ -382,3 +382,27 @@ A source-level audit of the production HAL established the following facts:
   standalone flags, including unrelated info0 bits. Tests are authored but
   have not been executed.
 - This is a defensive stopgap, not A-MSDU support. RX recycle remains disabled.
+
+
+## Bounded A-MSDU group accumulator (2026-12-02)
+
+- Added allocation-free `RXAMSDUGroup<MaxMembers>` metadata accumulation.
+  It accepts a standalone FIRST+LAST entry, opens a group on FIRST-only,
+  appends continuation entries, and exposes the complete ordered member list
+  only after LAST. The caller explicitly clears a completed group before
+  starting the next one; this permits multiple groups in one indication and
+  groups spanning indications.
+- The helper fails closed on continuation without an open group, nested
+  FIRST, duplicate buffer IDs, and capacity overflow. Every malformed/overflow
+  path clears partial membership so callers cannot accidentally deliver a
+  prefix as a complete frame. A reset/clear also discards an incomplete group.
+- Added host tests for standalone, cross-indication assembly, consecutive
+  groups, malformed boundaries, duplicate IDs, overflow, and reset.
+- This is deliberately a pure metadata primitive, not yet wired into the
+  production PADDR path. It assumes each appended member has already passed
+  pool DMA synchronization and descriptor DONE validation. Production
+  integration still needs group-wide pending/retry and ownership semantics:
+  no member may be delivered or recycled until every member is ready and the
+  target net80211/BSD delivery contract for each decap format is established.
+  RX recycle remains disabled; tests/build have not been run in this
+  environment.
