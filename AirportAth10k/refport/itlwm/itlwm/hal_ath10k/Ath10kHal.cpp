@@ -10273,7 +10273,7 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
         ++rxPaddrPoolSyncFailures;
         for (UInt32 n = 0; n < count; ++n) {
             const UInt8 flags = f[22 + 8 * n];
-            const UInt32 status = (indication.fragment || (flags & 0x01)) ? 8u : 1u;
+            const UInt32 status = (flags & 0x01) ? 8u : 1u;
             (void)queueRxPaddrRetry(ids[n], status);
         }
         return; // keep the batch host-owned and retry after a later pump.
@@ -10281,10 +10281,11 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
 
     for (UInt32 n = 0; n < count; ++n) {
         const UInt8 flags = f[22 + 8 * n];
-        // Until fragment assembly is implemented, fail closed: never inject
-        // an individual fragment as a complete 802.11 MPDU. The buffer is still
-        // fully consumed by serviceOneRxPaddr and can be safely reposted later.
-        const UInt32 status = (indication.fragment || (flags & 0x01)) ? 8u : 1u;
+        // This is the in-order PADDR indication's frag metadata bit, not
+        // the separate HTT RX_FRAG_IND message type. Linux ath10k records this
+        // bit but still processes the returned PADDR list normally. Preserve
+        // ordinary per-address discard handling and let net80211 inspect frames.
+        const UInt32 status = (flags & 0x01) ? 8u : 1u;
         serviceOneRxPaddr(ids[n], status);
     }
 }
@@ -10929,8 +10930,13 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
         serviceHttRxPaddr(f, bytes);
         return;
     }
-    if (type == 0x0a) {                      // RX_FRAG_IND：暂按 in-order 处理
-        serviceHttRxIndication(f, bytes);
+    if (type == 0x0a) {                      // RX_FRAG_IND：独立 legacy 格式，尚未实现
+        // Linux ath10k has a dedicated fragment handler which pops an implicit
+        // RX-ring buffer and validates RAW format/crypto trailers. This event
+        // is not an RX_IND range list; never feed it to serviceHttRxIndication.
+        ++rxFragIndications;
+        ++rxFragUnsupportedDrops;
+        ++rxDropped;
         return;
     }
     if (type == 0x07) {                      // TX_COMPL_IND（数据帧发送完成）
