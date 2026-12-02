@@ -888,7 +888,7 @@ public:
     // 之后每次泵都失败 → RX 泵退出 → EAPOL 永远不来。
     // 参考实现的阶段顺序是 PeerAssoc → **Authorize** → Up，本项目 M1d31 曾反过来。
     bool   joinAuthorizeBeforeUp;           // boot-arg ath10k_auth_before_up（默认 1）
-    bool   joinRxCfgOnUp;                   // boot-arg ath10k_rxcfg_on_up（默认 0，参考实现不重发）
+    bool   joinRxCfgOnUp;                   // 兼容诊断字段；ath10k_rxcfg_on_up 已被强制禁用
     bool   joinPeerAssocRefresh;            // boot-arg ath10k_peerassoc_refresh（默认 1）
     UInt32 fwCrashValue;                    // 触发崩溃判定的 FW_INDICATOR 原值
     UInt32 fwPendingSamples;                // EVENT_PENDING 连续采样次数
