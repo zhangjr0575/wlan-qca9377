@@ -1440,6 +1440,12 @@ bmiExchange(const void *request, UInt32 requestLength,
         return false;
     }
 
+    if (requestLength > Ath10k::kBMIResponseBufferSize) {
+        IOLog("Ath10kHal: BMI ERROR request %u exceeds buffer %u\n",
+              requestLength, Ath10k::kBMIResponseBufferSize);
+        return false;
+    }
+
     if (!bmiRequestBuffer.allocated() &&
         !bmiRequestBuffer.allocate(Ath10k::kBMIResponseBufferSize, 4, nullptr)) {
         IOLog("Ath10kHal: BMI ERROR request buffer alloc reason=%s\n",
@@ -1508,6 +1514,9 @@ bmiExchange(const void *request, UInt32 requestLength,
         IOLog("Ath10kHal: BMI ERROR rx ring syncForDevice\n");
         return false;
     }
+    // RX index publication transfers the response buffer to the target.
+    // Every subsequent failure retains BMI DMA ownership until reset.
+    bmiTransferUncertain = true;
     if (!regs.write32(rxBase + Ath10k::kCEDstWriteIndex, rxNext)) {
         IOLog("Ath10kHal: BMI ERROR cannot post rx index\n");
         return false;
@@ -1532,9 +1541,7 @@ bmiExchange(const void *request, UInt32 requestLength,
         return false;
     }
 
-    // 从这里开始 DMA 已提交；任何失败都视为状态不确定
-    bmiTransferUncertain = true;
-
+    // RX is already target-owned; TX publication adds a second DMA owner.
     if (!regs.write32(txBase + Ath10k::kCESrcWriteIndex, txNext)) {
         IOLog("Ath10kHal: BMI ERROR cannot submit tx index; DMA UNCERTAIN\n");
         return false;
@@ -1588,8 +1595,6 @@ bmiExchange(const void *request, UInt32 requestLength,
         waitedUs += 1000;
     }
 
-    bmiTransferUncertain = false;
-
     if (completedBytes > responseLength) {
         IOLog("Ath10kHal: BMI ERROR response %u > buffer %u\n", completedBytes, responseLength);
         return false;
@@ -1606,10 +1611,11 @@ bmiExchange(const void *request, UInt32 requestLength,
     rxDesc->nbytes = 0;
     OSSynchronizeIO();
     if (!ceSrcRings[kTxCE].syncForDevice() || !ceDstRings[kRxCE].syncForDevice()) {
-        IOLog("Ath10kHal: BMI ERROR descriptor cleanup sync\n");
+        IOLog("Ath10kHal: BMI ERROR descriptor cleanup sync; DMA ownership uncertain\n");
         return false;
     }
 
+    bmiTransferUncertain = false;
     IOLog("Ath10kHal: BMI exchange ok req=%u resp=%u waited=%u us\n",
           requestLength, completedBytes, waitedUs);
     return true;
@@ -1758,12 +1764,14 @@ bmiSendOnly(const void *request, UInt32 requestLength)
         waited += 1000;
     }
 
-    bmiTransferUncertain = false;
     desc->nbytes = 0;
     OSSynchronizeIO();
-    if (!ceSrcRings[kTxCE].syncForDevice())
+    if (!ceSrcRings[kTxCE].syncForDevice()) {
+        IOLog("Ath10kHal: BMI TX-only descriptor cleanup sync failed; DMA ownership uncertain\n");
         return false;
+    }
 
+    bmiTransferUncertain = false;
     return true;
 }
 
