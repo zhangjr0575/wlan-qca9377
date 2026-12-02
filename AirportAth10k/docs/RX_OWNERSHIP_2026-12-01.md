@@ -358,3 +358,27 @@ A source-level audit of the production HAL established the following facts:
   recycle or claim full RX support until the descriptor offset, LAST_MSDU
   parsing, multi-MSDU grouping, and group-wide ownership/error rollback are
   implemented and tested.
+
+
+## QCA9377 RX descriptor boundary guard (2026-12-02)
+
+- Linux `core.c` selects `qca988x_rx_desc_ops` for QCA9377 PCI hardware.
+  The project programs the legacy RX descriptor-v1 offsets using the
+  `htt_rx_ring_rx_desc_offsets` order from Linux `htt.h`; in that order
+  `msdu_end_offset` is word 10 (40 bytes). In `rx_msdu_end_common`,
+  `info0) follows the two 16-bit checksums, key-id, classification byte,
+  and 10-byte WAPI PN, placing `info0` at descriptor byte offset 56.
+- Added named constants and a compile-time assertion that the field remains
+  inside the programmed descriptor area before payload offset 300.
+- `RX_MSDU_END_INFO0_FIRST_MSDU` is bit 14 and
+  `RX_MSDU_END_INFO0_LAST_MSDU` is bit 15. A non-aggregated standalone
+  MSDU has both flags set. A-MSDU members do not all have both flags.
+- Until multi-entry A-MSDU assembly is implemented, PADDR entries without
+  both flags are now fail-closed and counted as
+  `ath10k-rx-paddr-non-standalone-drops`; they are not passed to macOS as
+  independent frames. The common function tail is retained so future buffer
+  lifecycle/recycle logic is not bypassed by this drop.
+- Added pure boundary parser tests for first-only, last-only, neither, and
+  standalone flags, including unrelated info0 bits. Tests are authored but
+  have not been executed.
+- This is a defensive stopgap, not A-MSDU support. RX recycle remains disabled.
