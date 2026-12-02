@@ -1157,4 +1157,27 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 本次只提交文档，没有修改驱动执行路径，没有启用 recycle，没有部署 EFI。
   完整 `make check`、`make check-refs`、Sequoia Xcode build 和真机测试
   仍未执行；不能据此宣称 RX 回收已实现或数据面已打通。
+ 
+## RX refill primitives and fault tests (2026-12-02)
+
+- Added allocation-free `RXRefillQueue`: duplicate/capacity rejection, FIFO
+  peek without dequeue, exact-prefix commit, clear/reset and membership checks.
+- Added atomic `RXBufferOwnership::repostBatch` validation and commit.
+- Added a bounded `publishRXRefillBatch` transaction primitive. It validates
+  host ownership and duplicate IDs, writes a bounded producer batch, performs
+  one ring sync and one index sync, and only then commits queue and ownership.
+- Added fake-publisher tests for ring-sync failure, index-sync failure and retry,
+  FIFO ordering, ring wrap, bounded batch sizes, duplicate enqueue, queue reset,
+  and no premature ownership transfer.
+- Reviewed the actual DMA wrapper: `syncForDevice()` is a thin wrapper around
+  `IOMemoryDescriptor::synchronize(kIODirectionOut)` and exposes only success /
+  failure. The source does not establish that a failed index synchronization
+  guarantees the device cannot observe the staged index. Therefore the new
+  transaction primitive is host-test infrastructure only; it is NOT wired into
+  `Ath10kHal`, and RX recycle remains disabled. Production integration is
+  blocked until this failure/visibility contract is proven or a quiesce/
+  rollback protocol is designed.
+- Tests have been added but have not been executed in this environment:
+  GitHub Actions exposes no run for this commit, and this workspace cannot
+  access the repository over the network. Do not report these tests as passing.
 
