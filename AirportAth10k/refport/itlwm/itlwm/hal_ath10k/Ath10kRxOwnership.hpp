@@ -356,6 +356,78 @@ private:
 };
 
  
+
+// Ordered work queue for explicit-PADDR entries. Unlike RXPendingQueue, an
+// entry remains at the head while it is not ready: callers may peek repeatedly
+// and commit only after the head has completed all DMA/DONE/validation work.
+// Batch insertion is atomic so a capacity/duplicate failure cannot enqueue a
+// prefix while silently losing the rest of an already-returned PADDR list.
+template <uint32_t BufferCount>
+class RXOrderedQueue {
+    static_assert(BufferCount > 0, "RX ordered queue must not be empty");
+public:
+    bool pushBatch(const RXPendingBuffer *items, uint32_t count) {
+        if (!items || count == 0 || count > BufferCount - count_)
+            return false;
+        for (uint32_t i = 0; i < count; ++i) {
+            const uint32_t id = items[i].id;
+            if (id >= BufferCount || pending_[id])
+                return false;
+            for (uint32_t j = 0; j < i; ++j)
+                if (items[j].id == id)
+                    return false;
+        }
+        for (uint32_t i = 0; i < count; ++i) {
+            items_[tail_] = items[i];
+            pending_[items[i].id] = true;
+            tail_ = (tail_ + 1u) % BufferCount;
+            ++count_;
+        }
+        return true;
+    }
+
+    bool peek(RXPendingBuffer &item) const {
+        if (!count_)
+            return false;
+        item = items_[head_];
+        return true;
+    }
+
+    // Commit is deliberately head-only. A caller cannot remove a later item
+    // while an earlier descriptor is pending or while a group is incomplete.
+    bool commitHead(const RXPendingBuffer &expected) {
+        if (!count_)
+            return false;
+        const RXPendingBuffer &head = items_[head_];
+        if (head.id != expected.id || head.status != expected.status ||
+            head.msduLength != expected.msduLength)
+            return false;
+        pending_[head.id] = false;
+        head_ = (head_ + 1u) % BufferCount;
+        --count_;
+        return true;
+    }
+
+    bool contains(uint32_t id) const {
+        return id < BufferCount && pending_[id];
+    }
+    uint32_t count() const { return count_; }
+    bool empty() const { return count_ == 0; }
+
+    void clear() {
+        for (uint32_t i = 0; i < BufferCount; ++i)
+            pending_[i] = false;
+        head_ = tail_ = count_ = 0;
+    }
+
+private:
+    RXPendingBuffer items_[BufferCount]{};
+    bool pending_[BufferCount]{};
+    uint32_t head_ = 0;
+    uint32_t tail_ = 0;
+    uint32_t count_ = 0;
+};
+
 enum class RXIndexSyncResult : uint8_t {
     Published,  // Device visibility is confirmed.
     NotVisible, // Failure is confirmed not to have reached the device; retry is safe.
