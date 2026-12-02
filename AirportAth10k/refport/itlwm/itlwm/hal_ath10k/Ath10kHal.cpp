@@ -299,7 +299,7 @@ quiesceTargetForTeardown()
 {
     // CE ring 已编程或 HTT RX_RING_CFG 已尝试提交时，固件可能持有 host DMA 地址。
     // 此时必须先复位 target，不能仅靠停止 host worker 就释放 DMA 内存。
-    const bool targetMayAccessHostMemory = cePipesProgrammed || httSetupStage >= 2;
+    const bool targetMayAccessHostMemory = cePipesMayBeActive || cePipesProgrammed || httSetupStage >= 2;
     if (!targetMayAccessHostMemory) {
         IOLog("Ath10kHal: teardown quiesce skipped (no target-owned DMA rings)\n");
         return true;
@@ -329,6 +329,8 @@ quiesceTargetForTeardown()
     // 重要：从此不再访问 target MMIO，也不执行 CE deinit/readback；PCIe 处于 reset。
     targetAwake = false;
     wakeAsserted = false;
+    cePipesMayBeActive = false;
+    cePipesProgrammed = false;
     IOLog("Ath10kHal: teardown quiesce COMPLETE (target held in reset; DMA release permitted)\n");
     return true;
 }
@@ -588,6 +590,8 @@ initCopyEnginePipes(const char *stage)
     UInt32 configured = 0;
 
     IOLog("Ath10kHal: CE init_pipes begin stage=%s transfers=OFF\n", stage);
+    // 首次 CE 编程前即置位；部分配置或回滚失败时也必须触发 target reset。
+    cePipesMayBeActive = true;
 
     for (UInt32 ceId = 0; ceId < Ath10k::kCECount; ++ceId) {
         const auto &cfg = Ath10k::kCEHostConfig[ceId];
@@ -677,8 +681,10 @@ deinitCopyEnginePipes(const char *stage)
     }
 
     const bool ok = allOk && verified == configured;
-    if (ok)
+    if (ok) {
         cePipesProgrammed = false;
+        cePipesMayBeActive = false;
+    }
 
     IOLog("Ath10kHal: CE deinit_pipes %s stage=%s verified=%u/%u\n",
           ok ? "READY" : "FAILED", stage, verified, configured);
@@ -11361,6 +11367,7 @@ attach(IOPCIDevice *device)
     ceVerifiedCount    = 0;
     cePipeInitPassCount = 0;
     cePipesProgrammed   = false;
+    cePipesMayBeActive   = false;
     warmResetDone = false;
     warmResetControlBefore = 0xffffffffu;
     warmResetControlAfter  = 0xffffffffu;
