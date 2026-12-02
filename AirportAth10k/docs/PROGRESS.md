@@ -1252,3 +1252,14 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   作为交付长度来源并不符合该路径；现已改为解析每个 PADDR entry 的 LE16
   `msdu_len`，并把长度一起保存在 DONE retry 队列中，交付前按固定 buffer
   payload window 做边界检查。该修改尚未执行测试/编译。
+
+
+## PADDR payload window bounds test seam (2026-12-02)
+
+- 新增纯逻辑 `rxPayloadWindowValid()`，把 PADDR descriptor-stripped
+  payload 长度与固定 DMA buffer window 的边界校验变为可独立测试的逻辑；
+  生产 HAL 已改为调用该 helper。
+- 新增最小长度、最大可用长度、超限、offset 越界和 buffer 短于 offset
+  的单测。当前执行环境不能运行 macOS/Xcode 构建；该测试尚未执行。
+- 未修改 RX descriptor layout、FCS/decap 语义或 A-MSDU 处理；RX recycle
+  仍关闭，未部署 EFI。
