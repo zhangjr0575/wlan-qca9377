@@ -7540,6 +7540,7 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-paddr-msdus", rxPaddrMsdus);
     publishNumber(service, "ath10k-rx-paddr-raw-drops", rxPaddrRawDrops);
     publishNumber(service, "ath10k-rx-paddr-snap-llc-drops", rxPaddrSnapLlcDrops);
+    publishNumber(service, "ath10k-rx-paddr-non-standalone-drops", rxPaddrNonStandaloneDrops);
     publishNumber(service, "ath10k-rx-paddr-fragment-indications", rxPaddrFragmentInds);
     publishNumber(service, "ath10k-rx-paddr-offload-indications", rxPaddrOffloadInds);
     publishNumber(service, "ath10k-rx-paddr-offload-drops", rxPaddrOffloadDrops);
@@ -10333,6 +10334,17 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
 
     bool delivered = false;
     if (status == 1) {
+        // QCA9377 uses qca988x_rx_desc_ops (RX descriptor v1). The
+        // programmed msdu_end offset is word 10; common.info0 is +16 bytes.
+        // Until complete A-MSDU reassembly exists, only standalone MSDUs
+        // (FIRST_MSDU && LAST_MSDU) may reach net80211/BSD.
+        const UInt32 msduEndInfo0 =
+            Ath10k::wmiReadLE32(buf + Ath10k::kHTTRxMsduEndInfo0Offset);
+        if (!Ath10k::rxMsduIsStandalone(msduEndInfo0)) {
+            ++rxPaddrNonStandaloneDrops;
+            ++rxDropped;
+            return;
+        }
         const UInt32 length = msduLength;
         const Ath10k::RXDecapFormat format =
             Ath10k::rxDecapFormatFromInfo(Ath10k::wmiReadLE32(buf + 32));
@@ -11544,6 +11556,7 @@ attach(IOPCIDevice *device)
     rxRingReposts = 0;
     rxPaddrInds = rxPaddrMsdus = 0;
     rxPaddrRawDrops = rxPaddrSnapLlcDrops = 0;
+    rxPaddrNonStandaloneDrops = 0;
     rxPaddrFragmentInds = 0;
     rxPaddrOffloadInds = rxPaddrOffloadDrops = 0;
     rxFragIndications = rxFragUnsupportedDrops = 0;
