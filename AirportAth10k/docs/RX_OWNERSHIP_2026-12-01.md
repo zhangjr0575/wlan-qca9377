@@ -234,8 +234,8 @@ A source-level audit of the production HAL established the following facts:
   correctness blocker even though the indication-level frag bit is no longer
   treated as a blanket discard condition.
 - Refill integration remains blocked until returned-buffer-to-ring-slot
-  accounting, index publication visibility, per-entry length validation, and
-  chained-buffer/A-MSDU lifetime are all proven. RX recycle remains disabled.
+  accounting, index publication visibility, descriptor DONE/length semantics, and chained-buffer/A-MSDU lifetime are all
+  proven. RX recycle remains disabled.
 
 
 ## PADDR MSDU length propagation (2026-12-02)
