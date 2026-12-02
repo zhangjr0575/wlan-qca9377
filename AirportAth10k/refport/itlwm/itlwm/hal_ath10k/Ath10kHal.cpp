@@ -4681,7 +4681,7 @@ runHTTRxSetup()
     }
     httSetupStage = 2;
     // RX_RING_CFG is now submitted successfully: firmware owns the posted pool.
-    rxPaddrOrdered.clear()
+    rxPaddrOrdered.clear();
     httRxOwnership.resetFirmwarePosted();
 
     // 3) AGGR_CFG
@@ -10147,7 +10147,7 @@ repostHttRxRing()
         ++rxRingReposts;
         return false;
     }
-    rxPaddrOrdered.clear()
+    rxPaddrOrdered.clear();
     httRxOwnership.resetFirmwarePosted();
     ++rxRingReposts;
     IOLog("Ath10kHal: HTT RX ring reposted after vdev start (#%u)\n", rxRingReposts);
@@ -11561,7 +11561,7 @@ attach(IOPCIDevice *device)
     rxPaddrOwnershipErrors = rxPaddrNotDone = rxPaddrRecycled = 0;
     rxPaddrRecycleFailures = 0;
     rxPaddrPoolSyncFailures = 0;
-    rxPaddrOrdered.clear()
+    rxPaddrOrdered.clear();
     rxPaddrPendingRetries = rxPaddrPendingDrops = rxPaddrPendingHigh = 0;
     lastScanRoundEndTick = 0;
     fastScanCompletions = 0;
