@@ -10332,19 +10332,21 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
         return;
     }
 
-    bool delivered = false;
+    // QCA9377 uses qca988x_rx_desc_ops (RX descriptor v1). The
+    // programmed msdu_end offset is word 10; common.info0 is +16 bytes.
+    // Until complete A-MSDU reassembly exists, only standalone MSDUs
+    // (FIRST_MSDU && LAST_MSDU) may reach net80211/BSD.
     if (status == 1) {
-        // QCA9377 uses qca988x_rx_desc_ops (RX descriptor v1). The
-        // programmed msdu_end offset is word 10; common.info0 is +16 bytes.
-        // Until complete A-MSDU reassembly exists, only standalone MSDUs
-        // (FIRST_MSDU && LAST_MSDU) may reach net80211/BSD.
         const UInt32 msduEndInfo0 =
             Ath10k::wmiReadLE32(buf + Ath10k::kHTTRxMsduEndInfo0Offset);
         if (!Ath10k::rxMsduIsStandalone(msduEndInfo0)) {
             ++rxPaddrNonStandaloneDrops;
-            ++rxDropped;
-            return;
+            status = 0; // keep the common tail so a future safe recycle can run
         }
+    }
+
+    bool delivered = false;
+    if (status == 1) {
         const UInt32 length = msduLength;
         const Ath10k::RXDecapFormat format =
             Ath10k::rxDecapFormatFromInfo(Ath10k::wmiReadLE32(buf + 32));
