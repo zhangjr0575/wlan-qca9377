@@ -432,6 +432,7 @@ public:
     UInt32 ceDiagConfigFlags;              // target 的 config_flags 值
     UInt32 ceDiagTransactions;             // 成功完成的 CE7 事务计数
     bool   ceDiagOk;                       // 只读发现是否成功
+    bool   ceDiagPoisoned = false;          // CE7 发布描述符后状态不确定时熔断，直到重新初始化设备
 
     // ---- M0.1c-4 CE7 init_config ----
     UInt32 initConfigOrigFlags;            // 原始 config_flags
