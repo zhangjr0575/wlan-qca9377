@@ -4660,6 +4660,13 @@ runHTTRxSetup()
             for (UInt32 i = 0; i < Ath10k::kHTTRingEntries; ++i)
                 httRxIds[i] = static_cast<UInt16>(i % Ath10k::kHTTRxPosted);
     }
+    // The firmware must never receive an RX ring unless the host can map each
+    // returned slot to its pool buffer. Fail before VERSION/RX_RING_CFG traffic.
+    if (!httRxIds) {
+        httSetupStatus = "htt-rx-id-allocation";
+        IOLog("Ath10kHal: HTT RX setup BLOCKED: RX slot ID table allocation failed\\n");
+        return false;
+    }
     httRxReadIdx = 0;
     httRxWriteIdx = Ath10k::kHTTRxPosted;
 
