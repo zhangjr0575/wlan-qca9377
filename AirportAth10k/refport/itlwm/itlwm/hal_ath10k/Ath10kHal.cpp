@@ -7538,6 +7538,8 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-ring-reposts", rxRingReposts);
     publishNumber(service, "ath10k-rx-paddr-inds", rxPaddrInds);
     publishNumber(service, "ath10k-rx-paddr-msdus", rxPaddrMsdus);
+    publishNumber(service, "ath10k-rx-paddr-raw-drops", rxPaddrRawDrops);
+    publishNumber(service, "ath10k-rx-paddr-snap-llc-drops", rxPaddrSnapLlcDrops);
     publishNumber(service, "ath10k-rx-paddr-fragment-indications", rxPaddrFragmentInds);
     publishNumber(service, "ath10k-rx-paddr-offload-indications", rxPaddrOffloadInds);
     publishNumber(service, "ath10k-rx-paddr-offload-drops", rxPaddrOffloadDrops);
@@ -10332,11 +10334,12 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
     bool delivered = false;
     if (status == 1) {
         const UInt32 length = msduLength;
-        const UInt32 mode = (Ath10k::wmiReadLE32(buf + 32) >> 8) & 3u;
+        const Ath10k::RXDecapFormat format =
+            Ath10k::rxDecapFormatFromInfo(Ath10k::wmiReadLE32(buf + 32));
         const UInt8 *frame = buf + Ath10k::kHTTRxPayloadOffset;
         if (Ath10k::rxPayloadWindowValid(
                 length, Ath10k::kHTTRxPayloadOffset, Ath10k::kHTTRxBufferBytes, 24)) {
-            if (mode == 1) {
+            if (format == Ath10k::RXDecapFormat::NativeWifi) {
                 if (ath10kIsEapolDataFrame(frame, length)) {
                     ++rxEapolSeen;
                     const UInt32 hdr = ath10kDataHeaderBytes(frame, length);
@@ -10363,10 +10366,14 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
                     }
                 }
                 delivered = deliverRx80211Frame(frame, length);
-            } else if (mode == 2) {
-                // 固件已转成 802.3：直接交给 BSD 输入。
+            } else if (format == Ath10k::RXDecapFormat::Ethernet2) {
+                // Firmware Ethernet-II (DIX) payload: pass to BSD input.
                 delivered = deliverRxEthernetFrame(frame, length);
             } else {
+                if (format == Ath10k::RXDecapFormat::Raw)
+                    ++rxPaddrRawDrops;
+                else if (format == Ath10k::RXDecapFormat::Ieee8023SnapLlc)
+                    ++rxPaddrSnapLlcDrops;
                 ++rxDropped;
             }
         } else {
@@ -11535,6 +11542,7 @@ attach(IOPCIDevice *device)
     rxLastStatus = 0xffffffffu;
     rxRingReposts = 0;
     rxPaddrInds = rxPaddrMsdus = 0;
+    rxPaddrRawDrops = rxPaddrSnapLlcDrops = 0;
     rxPaddrFragmentInds = 0;
     rxPaddrOffloadInds = rxPaddrOffloadDrops = 0;
     rxFragIndications = rxFragUnsupportedDrops = 0;
