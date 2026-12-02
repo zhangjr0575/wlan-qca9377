@@ -162,6 +162,12 @@ private:
 };
 
  
+enum class RXIndexSyncResult : uint8_t {
+    Published,  // Device visibility is confirmed.
+    NotVisible, // Failure is confirmed not to have reached the device; retry is safe.
+    Uncertain   // Visibility cannot be determined; quarantine the queued buffers.
+};
+
 // Buffers enter this FIFO only after descriptor processing and all CPU reads
 // are complete. Queueing alone never changes DMA ownership.
 template <uint32_t BufferCount>
@@ -169,7 +175,7 @@ class RXRefillQueue {
     static_assert(BufferCount > 0, "RX refill queue must not be empty");
 public:
     bool push(uint32_t id) {
-        if (id >= BufferCount || count_ == BufferCount || pending_[id])
+        if (poisoned_ || id >= BufferCount || count_ == BufferCount || pending_[id])
             return false;
         items_[tail_] = static_cast<uint16_t>(id);
         pending_[id] = true;
@@ -178,7 +184,7 @@ public:
         return true;
     }
     uint32_t peekBatch(uint16_t *ids, uint32_t maxCount) const {
-        if (!ids || !maxCount)
+        if (poisoned_ || !ids || !maxCount)
             return 0;
         const uint32_t n = count_ < maxCount ? count_ : maxCount;
         for (uint32_t i = 0; i < n; ++i)
@@ -187,7 +193,7 @@ public:
     }
     // Commit only the exact prefix previously peeked by the serialized worker.
     bool commitBatch(const uint16_t *ids, uint32_t count) {
-        if (!ids || count == 0 || count > count_)
+        if (poisoned_ || !ids || count == 0 || count > count_)
             return false;
         for (uint32_t i = 0; i < count; ++i)
             if (items_[(head_ + i) % BufferCount] != ids[i])
@@ -204,10 +210,13 @@ public:
     }
     uint32_t count() const { return count_; }
     bool empty() const { return count_ == 0; }
+    bool poisoned() const { return poisoned_; }
+    void poison() { poisoned_ = true; }
     void clear() {
         for (uint32_t i = 0; i < BufferCount; ++i)
             pending_[i] = false;
         head_ = tail_ = count_ = 0;
+        poisoned_ = false;
     }
 private:
     uint16_t items_[BufferCount]{};
@@ -215,11 +224,11 @@ private:
     uint32_t head_ = 0;
     uint32_t tail_ = 0;
     uint32_t count_ = 0;
+    bool poisoned_ = false;
 };
 
-// Publisher contract: syncIndex returning false MUST guarantee that the device
-// cannot observe the staged producer index. If the DMA API cannot guarantee
-// this, this retryable transaction must not be used.
+// Publisher contract: distinguish a confirmed non-visible failure from an
+// uncertain publication. Uncertain batches are quarantined until ring reset.
 template <uint32_t BufferCount, uint32_t MaxBatch, typename Publisher>
 bool publishRXRefillBatch(RXRefillQueue<BufferCount> &queue,
                           RXBufferOwnership<BufferCount> &ownership,
@@ -249,7 +258,12 @@ bool publishRXRefillBatch(RXRefillQueue<BufferCount> &queue,
         return false;
     if (!publisher.writeIndex(nextIndex))
         return false;
-    if (!publisher.syncIndex())
+    const RXIndexSyncResult indexResult = publisher.syncIndex();
+    if (indexResult == RXIndexSyncResult::Uncertain) {
+        queue.poison();
+        return false;
+    }
+    if (indexResult != RXIndexSyncResult::Published)
         return false;
     // Serialized worker: the queue prefix and host ownership were prevalidated.
     if (!queue.commitBatch(ids, count))
