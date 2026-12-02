@@ -151,7 +151,7 @@ struct RXAMSDUMember {
 enum class RXAMSDUAppendResult : uint8_t {
     Pending,  // A group is open and awaits more MSDUs.
     Complete, // A standalone MSDU or a complete A-MSDU is ready.
-    Dropped   // Malformed sequence, duplicate ID, or bounded capacity exceeded.
+    Dropped   // Malformed sequence, duplicate ID, format mismatch, or overflow.
 };
 
 // Bounded metadata accumulator for ordinary PADDR A-MSDU groups.
@@ -163,23 +163,24 @@ class RXAMSDUGroup {
 public:
     RXAMSDUAppendResult append(uint16_t id, uint16_t length,
                                uint8_t decapFormat, bool first, bool last) {
+        if (length == 0)
+            return drop();
+
         if (first && last) {
-            if (count_ != 0) {
-                clear();
-                return RXAMSDUAppendResult::Dropped;
-            }
+            if (count_ != 0)
+                return drop();
             members_[0] = RXAMSDUMember{id, length, decapFormat};
             count_ = 1;
+            decapFormat_ = decapFormat;
             return RXAMSDUAppendResult::Complete;
         }
 
         if (first) {
-            if (count_ != 0) {
-                clear();
-                return RXAMSDUAppendResult::Dropped;
-            }
+            if (count_ != 0)
+                return drop();
             if (!appendMember(id, length, decapFormat))
-                return RXAMSDUAppendResult::Dropped;
+                return drop();
+            decapFormat_ = decapFormat;
             return RXAMSDUAppendResult::Pending;
         }
 
@@ -187,10 +188,10 @@ public:
         if (count_ == 0)
             return RXAMSDUAppendResult::Dropped;
 
-        if (!appendMember(id, length, decapFormat)) {
-            clear();
-            return RXAMSDUAppendResult::Dropped;
-        }
+        if (decapFormat != decapFormat_ ||
+            !appendMember(id, length, decapFormat))
+            return drop();
+
         return last ? RXAMSDUAppendResult::Complete
                     : RXAMSDUAppendResult::Pending;
     }
@@ -200,9 +201,17 @@ public:
     const RXAMSDUMember *member(uint32_t index) const {
         return index < count_ ? &members_[index] : nullptr;
     }
-    void clear() { count_ = 0; }
+    void clear() {
+        count_ = 0;
+        decapFormat_ = 0;
+    }
 
 private:
+    RXAMSDUAppendResult drop() {
+        clear();
+        return RXAMSDUAppendResult::Dropped;
+    }
+
     bool appendMember(uint16_t id, uint16_t length, uint8_t decapFormat) {
         if (count_ == MaxMembers)
             return false;
@@ -215,6 +224,7 @@ private:
 
     RXAMSDUMember members_[MaxMembers]{};
     uint32_t count_ = 0;
+    uint8_t decapFormat_ = 0;
 };
 
 struct RXPaddrHeader {
