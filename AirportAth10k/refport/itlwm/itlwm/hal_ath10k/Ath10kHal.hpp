@@ -721,6 +721,7 @@ public:
     UInt32 rxIndBad, rxNotDone, rxMode2Drops, rxLastStatus;
     UInt32 rxRingReposts;                  // RX 环重投递次数（vdev start 后）
     UInt32 rxPaddrInds, rxPaddrMpdus;                            // HTT 0x12 indications / buffers
+    UInt32 rxPaddrFragmentInds;             // fragment indications fail-closed dropped
     UInt32 rxPaddrOwnershipErrors, rxPaddrNotDone, rxPaddrRecycled;
     UInt32 rxPaddrRecycleFailures, rxPaddrPoolSyncFailures;
     UInt32 rxPaddrPendingRetries, rxPaddrPendingDrops, rxPaddrPendingHigh;
