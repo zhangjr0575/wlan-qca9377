@@ -49,7 +49,7 @@ void testRxPaddrHeader() {
     CHECK(!Ath10k::parseRXPaddrHeader(nullptr, sizeof(frame), header));
     CHECK(!Ath10k::parseRXPaddrHeader(frame, 15, header));
 
-    // Count is little-endian at bytes 14..15; fragment is indication byte 9 bit 6.
+    // Count is LE16 at bytes 14..15; offload / fragment are info byte 9 bits 5 / 6.
     frame[14] = 2;
     frame[15] = 0;
     CHECK(!Ath10k::parseRXPaddrHeader(frame, sizeof(frame) - 1, header));
@@ -104,6 +104,14 @@ void testRxPaddrHeaderFlags() {
     CHECK(Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
     CHECK(!header.offload);
     CHECK(!header.fragment);
+}
+
+void testRxPaddrDiscardDecision() {
+    CHECK(!Ath10k::rxPaddrEntryDiscarded(false, 0x00));
+    CHECK(Ath10k::rxPaddrEntryDiscarded(false, 0x01));
+    CHECK(!Ath10k::rxPaddrEntryDiscarded(false, 0x02));
+    CHECK(Ath10k::rxPaddrEntryDiscarded(true, 0x00));
+    CHECK(Ath10k::rxPaddrEntryDiscarded(true, 0x01));
 }
 
 void testRxPayloadWindow() {
@@ -323,4 +331,4 @@ void testRxOwnership() {
     CHECK(!refill.contains(3));
 }
 
-int main() { testRxPaddrHeader(); testRxPaddrHeaderFlags(); testRxPayloadWindow(); testRxOwnership(); return 0; }
+int main() { testRxPaddrHeader(); testRxPaddrHeaderFlags(); testRxPaddrDiscardDecision(); testRxPayloadWindow(); testRxOwnership(); return 0; }
