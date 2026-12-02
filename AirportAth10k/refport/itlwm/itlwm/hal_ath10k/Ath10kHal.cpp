@@ -2568,7 +2568,7 @@ prepareHTCReadyReceive()
     // Check the one-shot state before resetting any flags; otherwise a second
     // call could hide device ownership and overwrite a live DMA buffer.
     if (htcRxOwned || htcRxPosted || htcRxCompleted || bmiClosed || doneAttempted) {
-        IOLog("Ath10kHal: HTC RX arm BLOCKED (one-shot state owned=%d posted=%d completed=%d bmi-closed=%d done-attempted=%d)\\n",
+        IOLog("Ath10kHal: HTC RX arm BLOCKED (one-shot state owned=%d posted=%d completed=%d bmi-closed=%d done-attempted=%d)\n",
               (int)htcRxOwned, (int)htcRxPosted, (int)htcRxCompleted,
               (int)bmiClosed, (int)doneAttempted);
         return false;
@@ -2583,7 +2583,7 @@ prepareHTCReadyReceive()
 
     if (!preDoneHIVerified || !uartDisabled || bmiTransferUncertain ||
         !cePipesProgrammed) {
-        IOLog("Ath10kHal: HTC RX arm BLOCKED pre-done=%d uart=%d bmi-uncertain=%d ce=%d\\n",
+        IOLog("Ath10kHal: HTC RX arm BLOCKED pre-done=%d uart=%d bmi-uncertain=%d ce=%d\n",
               (int)preDoneHIVerified, (int)uartDisabled,
               (int)bmiTransferUncertain, (int)cePipesProgrammed);
         return false;
