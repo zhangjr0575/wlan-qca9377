@@ -540,14 +540,20 @@ initOneCopyEnginePipe(UInt32 ceId, const char *stage)
         }
 
         UInt32 ctrl1 = 0xffffffffu;
-        ok &= regs.read32(base + Ath10k::kCECtrl1, ctrl1);
+        if (!regs.read32(base + Ath10k::kCECtrl1, ctrl1)) {
+            IOLog("Ath10kHal: CE%u init %s ERROR src ctrl1 read\n", ceId, stage);
+            return false;
+        }
         ctrl1 &= ~(Ath10k::kCECtrl1DmaxMask | Ath10k::kCECtrl1SrcByteSwapMask);
         ctrl1 |= (cfg.srcSizeMax & Ath10k::kCECtrl1DmaxMask);
-        ok &= regs.write32(base + Ath10k::kCESrcRingBaseLo, ceSrcRings[ceId].dmaAddress32());
-        ok &= regs.write32(base + Ath10k::kCESrcRingSize, cfg.srcEntries);
-        ok &= regs.write32(base + Ath10k::kCECtrl1, ctrl1);
-        ok &= regs.write32(base + Ath10k::kCESrcWatermark,
-                           Ath10k::watermarkValue(0, cfg.srcEntries));
+        if (!regs.write32(base + Ath10k::kCESrcRingBaseLo, ceSrcRings[ceId].dmaAddress32()) ||
+            !regs.write32(base + Ath10k::kCESrcRingSize, cfg.srcEntries) ||
+            !regs.write32(base + Ath10k::kCECtrl1, ctrl1) ||
+            !regs.write32(base + Ath10k::kCESrcWatermark,
+                          Ath10k::watermarkValue(0, cfg.srcEntries))) {
+            IOLog("Ath10kHal: CE%u init %s ERROR src register programming\n", ceId, stage);
+            return false;
+        }
     }
 
     if (cfg.dstEntries != 0) {
@@ -562,13 +568,19 @@ initOneCopyEnginePipe(UInt32 ceId, const char *stage)
         }
 
         UInt32 ctrl1 = 0xffffffffu;
-        ok &= regs.read32(base + Ath10k::kCECtrl1, ctrl1);
+        if (!regs.read32(base + Ath10k::kCECtrl1, ctrl1)) {
+            IOLog("Ath10kHal: CE%u init %s ERROR dst ctrl1 read\n", ceId, stage);
+            return false;
+        }
         ctrl1 &= ~Ath10k::kCECtrl1DstByteSwapMask;
-        ok &= regs.write32(base + Ath10k::kCEDstRingBaseLo, ceDstRings[ceId].dmaAddress32());
-        ok &= regs.write32(base + Ath10k::kCEDstRingSize, cfg.dstEntries);
-        ok &= regs.write32(base + Ath10k::kCECtrl1, ctrl1);
-        ok &= regs.write32(base + Ath10k::kCEDstWatermark,
-                           Ath10k::watermarkValue(0, cfg.dstEntries));
+        if (!regs.write32(base + Ath10k::kCEDstRingBaseLo, ceDstRings[ceId].dmaAddress32()) ||
+            !regs.write32(base + Ath10k::kCEDstRingSize, cfg.dstEntries) ||
+            !regs.write32(base + Ath10k::kCECtrl1, ctrl1) ||
+            !regs.write32(base + Ath10k::kCEDstWatermark,
+                          Ath10k::watermarkValue(0, cfg.dstEntries))) {
+            IOLog("Ath10kHal: CE%u init %s ERROR dst register programming\n", ceId, stage);
+            return false;
+        }
     }
 
     Ath10k::CESnapshot snap{};
