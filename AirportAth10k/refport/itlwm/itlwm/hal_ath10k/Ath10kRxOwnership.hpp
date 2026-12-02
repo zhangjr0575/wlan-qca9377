@@ -106,6 +106,21 @@ private:
 };
 
 
+// RX_MSDU_START decap_format (rx_desc.h): the two-bit value describes
+// the payload after firmware decapsulation. Only Native Wi-Fi and Ethernet-II
+// are currently wired to the macOS delivery paths.
+enum class RXDecapFormat : uint8_t {
+    Raw = 0,
+    NativeWifi = 1,
+    Ethernet2 = 2,
+    Ieee8023SnapLlc = 3
+};
+
+inline RXDecapFormat rxDecapFormatFromInfo(uint32_t msduStartInfo)
+{
+    return static_cast<RXDecapFormat>((msduStartInfo >> 8) & 0x3u);
+}
+
 struct RXPaddrHeader {
     uint16_t count = 0;
     bool offload = false;
