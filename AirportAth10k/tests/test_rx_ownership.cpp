@@ -182,8 +182,8 @@ void testRxOwnership() {
 
     // Successful retry publishes in FIFO order, one sync per DMA object.
     indexFail.failIndexSync = false;
-    CHECK(Ath10k::publishRXRefillBatch<8, 2>(
-        refill, refillOwners, indexFail, producer, 8));
+    CHECK((Ath10k::publishRXRefillBatch<8, 2>(
+        refill, refillOwners, indexFail, producer, 8)));
     CHECK_EQ(indexFail.ringSyncCount, 2u);
     CHECK_EQ(indexFail.indexSyncCount, 2u);
     CHECK_EQ(indexFail.ring[7], 6u);
@@ -196,8 +196,8 @@ void testRxOwnership() {
     CHECK(refillOwners.isHostOwned(0));
 
     // A second bounded batch wraps the queue and producer ring correctly.
-    CHECK(Ath10k::publishRXRefillBatch<8, 3>(
-        refill, refillOwners, indexFail, producer, 8));
+    CHECK((Ath10k::publishRXRefillBatch<8, 3>(
+        refill, refillOwners, indexFail, producer, 8)));
     CHECK_EQ(indexFail.ring[1], 0u);
     CHECK_EQ(indexFail.ring[2], 1u);
     CHECK_EQ(indexFail.ring[3], 2u);
