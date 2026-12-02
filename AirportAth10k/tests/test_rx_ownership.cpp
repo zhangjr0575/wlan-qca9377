@@ -208,6 +208,13 @@ void testRxAMSDUGroup() {
     group.clear();
     CHECK(group.empty());
     CHECK(group.append(18, 80, 1, false, true) == Result::Dropped);
+
+    // Members from one MPDU must retain one decapsulation contract.
+    CHECK(group.append(19, 80, 1, true, false) == Result::Pending);
+    CHECK(group.append(20, 80, 2, false, true) == Result::Dropped);
+    CHECK(group.empty());
+    CHECK(group.append(21, 0, 1, true, true) == Result::Dropped);
+    CHECK(group.empty());
 }
 void testRxPayloadWindow() {
     constexpr uint32_t bufferBytes = 2048;
