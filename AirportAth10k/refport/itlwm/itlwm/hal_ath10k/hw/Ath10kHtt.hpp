@@ -35,8 +35,17 @@ static constexpr UInt8 kHTTMsgAggrCfg    = 5;
 // RX descriptor v1 在 buffer 内的字段偏移（单位：字），来自 Linux rx_desc.h
 static constexpr UInt16 kHTTRxDescOffsets[10] = {59, 75, 21, 31, 3, 20, 6, 10, 1, 2};
 static constexpr UInt32 kHTTRxPayloadOffset = 4u * 75u;
+// htt_rx_ring_rx_desc_offsets order follows Linux htt.h:
+// hdr, payload, ppdu_start, ppdu_end, mpdu_start, mpdu_end,
+// msdu_start, msdu_end, attention, frag_info.
+static constexpr UInt32 kHTTRxMsduEndOffset = 4u * kHTTRxDescOffsets[7];
+// rx_msdu_end_common.info0 follows two LE16 checksums, key_id,
+// classification_filter, and the 10-byte WAPI PN.
+static constexpr UInt32 kHTTRxMsduEndInfo0Offset = kHTTRxMsduEndOffset + 16u;
 static_assert(kHTTRxDescOffsets[1] * 4u == kHTTRxPayloadOffset,
               "RX payload pointer must match the programmed MSDU payload offset");
+static_assert(kHTTRxMsduEndInfo0Offset + 4u <= kHTTRxPayloadOffset,
+              "MSDU_END.info0 must be inside the RX descriptor before payload");
 
 inline bool dmaSpan32(UInt64 address, UInt64 length)
 {
