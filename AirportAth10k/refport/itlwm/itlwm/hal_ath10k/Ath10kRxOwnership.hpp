@@ -187,7 +187,7 @@ public:
         if (count_ == 0)
             return RXAMSDUAppendResult::Dropped;
 
-        if (!appendMember(id, length)) {
+        if (!appendMember(id, length, decapFormat)) {
             clear();
             return RXAMSDUAppendResult::Dropped;
         }
