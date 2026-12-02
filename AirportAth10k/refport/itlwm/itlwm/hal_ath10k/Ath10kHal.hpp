@@ -725,6 +725,7 @@ public:
     UInt32 rxPaddrOffloadInds, rxPaddrOffloadDrops; // unsupported offload indications / entries
     UInt32 rxFragIndications, rxFragUnsupportedDrops; // legacy HTT RX_FRAG_IND (0x0a)
     UInt32 rxPaddrOwnershipErrors, rxPaddrNotDone, rxPaddrRecycled;
+    UInt32 rxPaddrRawDrops, rxPaddrSnapLlcDrops; // unsupported PADDR decap formats
     UInt32 rxPaddrRecycleFailures, rxPaddrPoolSyncFailures;
     UInt32 rxPaddrPendingRetries, rxPaddrPendingDrops, rxPaddrPendingHigh;
     UInt32 lastScanRoundEndTick;           // 上一轮扫描结束时的 tick
