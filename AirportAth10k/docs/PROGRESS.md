@@ -1477,3 +1477,13 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 暂不把现有 warm-reset 函数直接塞入 detach：它会重新初始化 CE pipes 并等待 target-init，需先明确 reset 成功/失败时的状态、CE pipe teardown 顺序、host interrupt 屏蔽与失败时保留 DMA 的完整事务边界。贸然调用可能在 reset 不完整或 CE 仍引用 ring 时释放内存。
 - 下一步应实现独立的 teardown quiesce 事务：停止并同步 host workers/interrupts，执行 QCA9377 对应的芯片 soft reset，确认 reset 状态后禁用并读回 CE pipes；任一步失败都不释放 DMA/BAR 资源。此项是释放 DMA 前的关键安全门槛。
 - 本轮没有执行本机编译、单测或真机验证。
+
+
+## Target DMA quiesce before detach (2026-12-02)
+
+- 在所有 host worker（bring-up、RX、scan、TX、join）均已停止后，detach 现在检查 target 是否可能持有 host DMA ring：`cePipesProgrammed || httSetupStage >= 2`。
+- 若没有 target-owned DMA ring，沿用普通 SOC_WAKE 收尾；若存在，先恢复 host PCIe ASPM，再读取 `SOC_GLOBAL_RESET` 并置位 `kSocGlobalResetMask`，等待 `kColdResetDelayMs`（20 ms），随后不再访问 target MMIO，也不 deassert reset。
+- Linux ath10k `pci.c` 的 cold-reset 注释明确说明 `SOC_GLOBAL_RESET` 将 Target（包括 PCIe）置于 RESET，且复位后 PCIe 访问需等待 20 ms；其 HIF stop 路径也明确要求先 reset chip，才能清理可能被 HTT RX ring 引用的 host buffers。QCA9377 upstream reset 路径使用 QCA6174 chip-reset 序列（cold + warm），本实现仅复用其 cold-reset 的“置入 reset”阶段，并为卸载场景保持 reset，不尝试重新启动 firmware。
+- 若 BAR0 不可用、reset 寄存器不可读或 reset 写入失败，detach 直接中止，不执行 `ifdetach()`、`releaseAll()` 或 BAR unmap，保留 DMA memory，避免设备仍访问已释放内存。
+- 成功路径中 `releaseTargetWake()` 会因 reset helper 清除 `wakeAsserted` 而跳过 MMIO；`releaseAll()` 随后只释放 host allocations 并解除 BAR 映射，不再对 target CE registers 做 deinit/readback。
+- 这是基于 upstream reset 语义建立的 teardown 安全门槛，尚未在 QCA9377 真机验证“保持 SOC_GLOBAL_RESET 期间 macOS PCI BAR unmap/资源释放”的行为。仍需在关键里程碑由用户执行编译与真机 detach/reattach 测试；本轮未执行本机编译或硬件测试。
