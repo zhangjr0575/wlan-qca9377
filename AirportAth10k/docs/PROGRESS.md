@@ -1447,3 +1447,9 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 增加 one-shot latch：RX_RING_CFG 提交前先把 setup stage 锁定为 2；即使 httSubmitCommand() 返回失败，也按结果可能不确定处理，拒绝再次重写/发布 RX ring。后续调用返回 htt-ringcfg-already-attempted，不清队列、不重置 ownership。
 - 仅在启动初始化 stage 尚未到达 2 时允许首次配置；这不是 DMA quiesce 或 recovery 实现。真正恢复仍需有明确固件停止 DMA 的证据及 ownership generation 切换。
 - 本次未执行本机编译、单测或真机验证；RX recycle 继续关闭。
+
+## HTT RX slot-ID allocation fail-closed guard (2026-12-02)
+
+- 审查 `runHTTRxSetup()` 发现 `httRxIds` 分配失败时原代码仍继续发送 HTT VERSION_REQ / RX_RING_CFG，最终可能向固件发布 RX ring，却没有主机侧 slot→buffer ID 映射；后续 PADDR indication 会因 `!httRxIds` 被丢弃，且启动状态容易误报为 RX ready。
+- 现在在任何 HTT 命令提交前检查 `httRxIds` 分配结果；失败设置 `htt-rx-id-allocation` 并中止初始化，不向固件发布 RX ring。
+- 本次仅增加 fail-closed 检查，不改变成功路径。未执行本机编译、单测或硬件验证；等到 RX bring-up 关键里程碑再安排用户统一测试。
