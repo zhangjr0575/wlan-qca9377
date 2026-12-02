@@ -1279,3 +1279,9 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 修正 PADDR 诊断计数单位：in-order PADDR 列表的每个 descriptor 是 MSDU
   entry，不能直接等同 MPDU；将 `ath10k-rx-paddr-mpdus` 改为
   `ath10k-rx-paddr-msdus`，PADDR 路径不再误增通用 MPDU 计数。
+
+- 对照 Linux ath10k 的 `ath10k_htt_rx_msdu()` 审查 FCS：RAW 需要裁掉
+  4-byte FCS，Native Wi-Fi 不做通用裁剪，Ethernet-II 不应盲目减 4。
+  当前 HAL 对 RAW/未知 mode fail-closed，只交付 Native Wi-Fi 和 Ethernet；
+  删除 Ethernet input 中无效的 FCS 空判断，未擅自增加裁剪。固件实际
+  mode/payload 仍需 QCA9377 真机 descriptor 验证。
