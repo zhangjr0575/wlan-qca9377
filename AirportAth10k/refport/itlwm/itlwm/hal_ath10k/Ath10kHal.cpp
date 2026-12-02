@@ -12071,6 +12071,19 @@ detach(IOPCIDevice *device)
         return;
     }
 
+    // net80211 ifdetach() 可能释放/改写 ic 状态；先停止仍可能读取 ic、
+    // WMI 或 CE/DMA 的 TX 与连接 worker，再进入协议栈拆除。
+    if (txCall) {
+        thread_call_cancel_wait(txCall);
+        thread_call_free(txCall);
+        txCall = nullptr;
+    }
+    if (joinWorkCall) {
+        thread_call_cancel_wait(joinWorkCall);
+        thread_call_free(joinWorkCall);
+        joinWorkCall = nullptr;
+    }
+
     // 拆除前释放唤醒、恢复 ASPM（保持断言的那份由这里收尾）
     if (ic.ic_event_handler && driverReadySent && !shuttingDown)
         ic.ic_event_handler(&ic, IEEE80211_EVT_DRIVER_STOPPED, NULL);
