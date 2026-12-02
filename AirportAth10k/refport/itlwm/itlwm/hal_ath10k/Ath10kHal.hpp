@@ -722,6 +722,7 @@ public:
     UInt32 rxRingReposts;                  // RX 环重投递次数（vdev start 后）
     UInt32 rxPaddrInds, rxPaddrMpdus;                            // HTT 0x12 indications / buffers
     UInt32 rxPaddrFragmentInds;             // in-order PADDR frag metadata bit
+    UInt32 rxPaddrOffloadInds, rxPaddrOffloadDrops; // unsupported offload indications / entries
     UInt32 rxFragIndications, rxFragUnsupportedDrops; // legacy HTT RX_FRAG_IND (0x0a)
     UInt32 rxPaddrOwnershipErrors, rxPaddrNotDone, rxPaddrRecycled;
     UInt32 rxPaddrRecycleFailures, rxPaddrPoolSyncFailures;
