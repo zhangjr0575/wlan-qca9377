@@ -1245,3 +1245,10 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 单测新增 null/短 header、count 0/超上限、截断地址列表、普通 indication
   与 frag bit 解析场景。测试代码已写入，但当前环境未执行。
 - RX recycle 仍关闭；ring accounting 和 DMA index visibility 门槛仍未解除。
+
+- 本轮按 Linux `ath10k_htt_rx_pop_paddr32_list()` 核对 in-order PADDR：普通
+  非 offload 路径以 entry 的 `msdu_len` 作为 descriptor 后的 payload 长度，
+  而不是从 RX descriptor `msdu_start` 字段取长度。旧 HAL 使用 `buf + 24`
+  作为交付长度来源并不符合该路径；现已改为解析每个 PADDR entry 的 LE16
+  `msdu_len`，并把长度一起保存在 DONE retry 队列中，交付前按固定 buffer
+  payload window 做边界检查。该修改尚未执行测试/编译。
