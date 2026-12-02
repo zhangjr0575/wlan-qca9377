@@ -34,6 +34,9 @@ static constexpr UInt8 kHTTMsgAggrCfg    = 5;
 
 // RX descriptor v1 在 buffer 内的字段偏移（单位：字），来自 Linux rx_desc.h
 static constexpr UInt16 kHTTRxDescOffsets[10] = {59, 75, 21, 31, 3, 20, 6, 10, 1, 2};
+static constexpr UInt32 kHTTRxPayloadOffset = 4u * 75u;
+static_assert(kHTTRxDescOffsets[1] * 4u == kHTTRxPayloadOffset,
+              "RX payload pointer must match the programmed MSDU payload offset");
 
 inline bool dmaSpan32(UInt64 address, UInt64 length)
 {
