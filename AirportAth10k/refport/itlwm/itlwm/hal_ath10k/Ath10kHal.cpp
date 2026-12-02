@@ -740,7 +740,7 @@ ce7DiagnosticRead(UInt32 targetAddress, void *outData, UInt32 nbytes)
     static constexpr UInt32 kDiagCE = 7;
 
     if (ceDiagPoisoned) {
-        IOLog("Ath10kHal: CE7 read rejected (diagnostic ring poisoned)\\n");
+        IOLog("Ath10kHal: CE7 read rejected (diagnostic ring poisoned)\n");
         return false;
     }
 
@@ -1012,7 +1012,7 @@ ce7DiagnosticWrite(UInt32 targetAddress, const void *data, UInt32 nbytes)
     static constexpr UInt32 kDiagCE = 7;
 
     if (ceDiagPoisoned) {
-        IOLog("Ath10kHal: CE7 write rejected (diagnostic ring poisoned)\\n");
+        IOLog("Ath10kHal: CE7 write rejected (diagnostic ring poisoned)\n");
         return false;
     }
 
