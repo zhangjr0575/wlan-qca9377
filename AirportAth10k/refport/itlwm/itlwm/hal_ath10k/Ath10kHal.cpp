@@ -10454,14 +10454,15 @@ serviceOneRxMpdu(UInt32 status)
             ++rxNotDone;
         } else {
             const UInt32 length = Ath10k::wmiReadLE32(buf + 24) & 0x3fffu;
-            const UInt32 mode = (Ath10k::wmiReadLE32(buf + 32) >> 8) & 3u;
+            const Ath10k::RXDecapFormat format =
+                Ath10k::rxDecapFormatFromInfo(Ath10k::wmiReadLE32(buf + 32));
             const UInt8 *frame = buf + Ath10k::kHTTRxPayloadOffset;
             if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - Ath10k::kHTTRxPayloadOffset) {
-                if (mode == 1) {
+                if (format == Ath10k::RXDecapFormat::NativeWifi) {
                     // 原生 802.11 帧：直接交给 net80211（它会解封装后 if_input）
                     delivered = deliverRx80211Frame(frame, length);
-                } else if (mode == 2) {
-                    // 固件已解封装成 802.3（硬件解密后常见）：直接交给
+                } else if (format == Ath10k::RXDecapFormat::Ethernet2) {
+                    // Firmware Ethernet-II (DIX) payload goes directly to
                     // BSD 输入，不能丢。参考 itlwm 对 Ethernet RX 走
                     // if_input()，而不是 ieee80211_input()。
                     delivered = deliverRxEthernetFrame(frame, length);
