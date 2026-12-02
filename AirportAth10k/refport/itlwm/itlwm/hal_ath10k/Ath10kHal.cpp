@@ -12123,11 +12123,16 @@ detach(IOPCIDevice *device)
         joinWorkCall = nullptr;
     }
 
-    // 拆除前释放唤醒、恢复 ASPM（保持断言的那份由这里收尾）
-    if (ic.ic_event_handler && driverReadySent && !shuttingDown)
-        ic.ic_event_handler(&ic, IEEE80211_EVT_DRIVER_STOPPED, NULL);
-    releaseTargetWake();
+    // 拆除前恢复 host PCIe ASPM 设置；target 若持有 DMA ring，随后保持在全局复位中。
     restoreASPM();
+    if (!quiesceTargetForTeardown()) {
+        // 设备级 DMA 停止无法确认时，绝不执行 ifdetach/releaseAll 或 BAR unmap。
+        IOLog("Ath10kHal: detach aborted; target DMA quiesce unconfirmed, resources retained\\n");
+        return;
+    }
+    // 无 DMA ownership 时仍按常规释放 SOC_WAKE；成功复位时 helper 已清除此标志，
+    // 避免对处于 reset 的 target 再发 MMIO。
+    releaseTargetWake();
 
     if (attached) {
         ieee80211_ifdetach(&ic.ic_ac.ac_if);
