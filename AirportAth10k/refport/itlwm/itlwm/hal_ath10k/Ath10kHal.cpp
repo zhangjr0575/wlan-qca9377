@@ -2697,6 +2697,7 @@ waitForHTCReady()
     htcParseError = "none";
     runtimeRxSlot = runtimeRxNext = 0xffffffffu;
     htcCtrlTxCount = htcCtrlRxCount = 0;
+    htcControlTxPoisoned = false; // BMI 已结束；建立新的 HTC 控制 TX 阶段
     htcCtrlLastWaitMs = 0;
     htcServicesOk = false;
     htcServiceStatus = "not-run";
@@ -3072,6 +3073,13 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
     static constexpr UInt32 kTxCE = Ath10k::kBMICENumToTarget;
     static constexpr UInt32 kRxCE = Ath10k::kBMICENumToHost;
 
+    if (htcControlTxPoisoned) {
+        responseBytes = 0;
+        htcServiceStatus = "control-tx-poisoned";
+        IOLog("Ath10kHal: HTC ctrl BLOCKED (CE0 TX ownership uncertain; target reset required)\\n");
+        return false;
+    }
+
     const UInt32 responseCapacity = responseBytes;
     responseBytes = 0;
     htcCtrlLastWaitMs = 0;
@@ -3150,6 +3158,8 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
     const UInt32 txBase = Ath10k::ceBaseAddress(kTxCE);
     const UInt32 rxBase = Ath10k::ceBaseAddress(kRxCE);
 
+    // 从发布前开始熔断：门铃写入/回读失败时无法证明 target 是否已取得该 buffer。
+    htcControlTxPoisoned = true;
     UInt32 txWrite = 0xffffffffu;
     if (!regs.write32(txBase + Ath10k::kCESrcWriteIndex, txNext) ||
         !regs.read32(txBase + Ath10k::kCESrcWriteIndex, txWrite) || txWrite != txNext) {
@@ -3180,6 +3190,8 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
         }
 
         txDone = ((srcRead & (txEntries - 1u)) == txNext);
+        if (txDone)
+            htcControlTxPoisoned = false; // CE0 已消费，控制 TX buffer 可安全复用
         completedBytes = rxRing[runtimeRxSlot].nbytes;
         rxDone = (completedBytes != 0);
 
@@ -3187,6 +3199,8 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
             break;
 
         if (waitedMs >= Ath10k::kHTCServiceTimeoutMs) {
+            if (!txDone)
+                htcControlTxPoisoned = true;
             htcServiceStatus = "control-timeout";
             IOLog("Ath10kHal: HTC ctrl TIMEOUT waited=%u ms tx=%u/%u rx=%u bytes=%u\n",
                   waitedMs, srcRead, txNext, dstRead, completedBytes);

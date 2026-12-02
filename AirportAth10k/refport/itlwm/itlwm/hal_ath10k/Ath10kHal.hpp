@@ -546,6 +546,7 @@ public:
     UInt32 runtimeRxNext;                  // 运行时 RX doorbell 值
     bool   runtimeRxArmed;                 // CE1 描述符当前是否已挂
     bool   runtimeRxPoisoned;               // CE1 描述符发布/回收状态不确定，需 target reset
+    bool   htcControlTxPoisoned;             // CE0 HTC 控制 TX 发布/消费状态不确定，需 target reset
     UInt32 htcCtrlTxCount;                 // 控制帧发送计数
     UInt32 htcCtrlRxCount;                 // 控制帧接收计数
     UInt32 htcCtrlLastWaitMs;              // 最近一次控制交换耗时
