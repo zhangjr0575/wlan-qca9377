@@ -2981,6 +2981,8 @@ htcRuntimePump(bool &hasPacket)
         ceDstRings[kRxCE].virtualAddress());
     auto *desc = &ring[runtimeRxSlot];
     if (!ceDstRings[kRxCE].syncFromDevice()) {
+        runtimeRxPoisoned = true;
+        runtimeRxArmed = false;
         wmiEventStatus = "ce1-sync-failed";
         return false;
     }
@@ -2990,10 +2992,14 @@ htcRuntimePump(bool &hasPacket)
 
     if (desc->address != static_cast<UInt32>(htcCtrlRxBuffer.dmaAddress()) ||
         bytes > htcCtrlRxBuffer.length()) {
+        runtimeRxPoisoned = true;
+        runtimeRxArmed = false;
         wmiEventStatus = "ce1-descriptor-invalid";
         return false;
     }
     if (!htcCtrlRxBuffer.syncFromDevice()) {
+        runtimeRxPoisoned = true;
+        runtimeRxArmed = false;
         wmiEventStatus = "ce1-buffer-sync-failed";
         return false;
     }
@@ -3130,7 +3136,9 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
     if (!ceDstRings[kRxCE].syncFromDevice() ||
         rxRing[runtimeRxSlot].nbytes != 0 ||
         rxRing[runtimeRxSlot].address != static_cast<UInt32>(htcCtrlRxBuffer.dmaAddress())) {
-        IOLog("Ath10kHal: HTC ctrl ERROR RX descriptor not clean\n");
+        runtimeRxPoisoned = true;
+        runtimeRxArmed = false;
+        IOLog("Ath10kHal: HTC ctrl ERROR RX descriptor not clean; CE1 poisoned\n");
         return false;
     }
 
@@ -3185,6 +3193,8 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
             return false;
         }
         if (!ceDstRings[kRxCE].syncFromDevice()) {
+            runtimeRxPoisoned = true;
+            runtimeRxArmed = false;
             htcServiceStatus = "control-rx-sync-failed";
             return false;
         }
@@ -3214,8 +3224,11 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
     ++htcCtrlRxCount;
     runtimeRxArmed = false;   // 本槽位的包已被消费，下一次由 repost 推进
 
-    if (!htcCtrlRxBuffer.syncFromDevice())
+    if (!htcCtrlRxBuffer.syncFromDevice()) {
+        runtimeRxPoisoned = true;
+        runtimeRxArmed = false;
         return false;
+    }
 
     const auto *bytes = reinterpret_cast<const UInt8 *>(htcCtrlRxBuffer.virtualAddress());
     if (completedBytes > responseCapacity) {
