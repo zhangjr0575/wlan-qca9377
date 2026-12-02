@@ -739,6 +739,11 @@ ce7DiagnosticRead(UInt32 targetAddress, void *outData, UInt32 nbytes)
 {
     static constexpr UInt32 kDiagCE = 7;
 
+    if (ceDiagPoisoned) {
+        IOLog("Ath10kHal: CE7 read rejected (diagnostic ring poisoned)\\n");
+        return false;
+    }
+
     if (!outData || nbytes == 0 || nbytes > Ath10k::kCEDiagTransferLimit ||
         (targetAddress & 0x3u) != 0 || (nbytes & 0x3u) != 0) {
         IOLog("Ath10kHal: CE7 read ERROR invalid request target=0x%08x bytes=%u\n",
@@ -816,6 +821,10 @@ ce7DiagnosticRead(UInt32 targetAddress, void *outData, UInt32 nbytes)
           targetAddress, ceAddress, nbytes, ceDiagCoreCtrl,
           static_cast<UInt32>(ceDiagBounce.dmaAddress()));
 
+    // A failed MMIO write may still have reached the device; from this point
+    // onward no CE7 descriptor/bounce reuse is safe unless the whole transfer
+    // and descriptor cleanup are positively confirmed.
+    ceDiagPoisoned = true;
     if (!regs.write32(base + Ath10k::kCEDstWriteIndex, dstNext)) {
         IOLog("Ath10kHal: CE7 read ERROR cannot post destination index\n");
         return false;
@@ -913,6 +922,7 @@ ce7DiagnosticRead(UInt32 targetAddress, void *outData, UInt32 nbytes)
         return false;
     }
 
+    ceDiagPoisoned = false;
     ++ceDiagTransactions;
 
     UInt32 value = 0;
@@ -1001,6 +1011,11 @@ ce7DiagnosticWrite(UInt32 targetAddress, const void *data, UInt32 nbytes)
 {
     static constexpr UInt32 kDiagCE = 7;
 
+    if (ceDiagPoisoned) {
+        IOLog("Ath10kHal: CE7 write rejected (diagnostic ring poisoned)\\n");
+        return false;
+    }
+
     if (!data || nbytes == 0 || nbytes > Ath10k::kCEDiagTransferLimit ||
         (targetAddress & 0x3u) != 0 || (nbytes & 0x3u) != 0) {
         IOLog("Ath10kHal: CE7 write ERROR invalid request target=0x%08x bytes=%u\n",
@@ -1083,6 +1098,10 @@ ce7DiagnosticWrite(UInt32 targetAddress, const void *data, UInt32 nbytes)
     IOLog("Ath10kHal: CE7 WRITE begin target=0x%08x ce=0x%08x bytes=%u value0=0x%08x\n",
           targetAddress, ceAddress, nbytes, value0);
 
+    // A failed MMIO write may still have reached the device; from this point
+    // onward no CE7 descriptor/bounce reuse is safe unless the whole transfer
+    // and descriptor cleanup are positively confirmed.
+    ceDiagPoisoned = true;
     if (!regs.write32(base + Ath10k::kCEDstWriteIndex, dstNext)) {
         IOLog("Ath10kHal: CE7 write ERROR cannot post destination index\n");
         return false;
@@ -1165,6 +1184,7 @@ ce7DiagnosticWrite(UInt32 targetAddress, const void *data, UInt32 nbytes)
         return false;
     }
 
+    ceDiagPoisoned = false;
     ++ceDiagTransactions;
     IOLog("Ath10kHal: CE7 WRITE ok target=0x%08x ce=0x%08x bytes=%u waited=%u us\n",
           targetAddress, ceAddress, completedBytes, waitedUs);
