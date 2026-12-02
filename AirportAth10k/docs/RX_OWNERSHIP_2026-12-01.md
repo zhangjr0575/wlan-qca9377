@@ -236,3 +236,19 @@ A source-level audit of the production HAL established the following facts:
 - Refill integration remains blocked until returned-buffer-to-ring-slot
   accounting, index publication visibility, per-entry length validation, and
   chained-buffer/A-MSDU lifetime are all proven. RX recycle remains disabled.
+
+
+## PADDR MSDU length propagation (2026-12-02)
+
+- Linux ath10k's 32-bit in-order PADDR path uses each entry's `msdu_len` directly
+  as the payload length after the RX descriptor, and checks the descriptor's
+  MSDU_DONE bit. It does not use the RX descriptor's `msdu_start` length as the
+  normal PADDR payload length. The HAL's prior `buf + 24` length read was therefore
+  not the authoritative in-order PADDR length.
+- The HAL now parses each 8-byte PADDR entry into address, `msdu_len`, firmware
+  descriptor and reserved byte; carries the length through deferred DONE retry;
+  and uses that entry length for frame bounds and delivery. Length is checked
+  against the fixed pool payload window before reading the frame.
+- This does not yet implement multi-buffer monitor-mode A-MSDU reconstruction
+  or legacy RX_FRAG_IND. RX recycle remains disabled. Tests were updated but have
+  not been executed; Sequoia build remains unverified.
