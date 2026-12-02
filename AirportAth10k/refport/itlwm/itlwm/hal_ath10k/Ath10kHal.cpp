@@ -7539,6 +7539,8 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-paddr-inds", rxPaddrInds);
     publishNumber(service, "ath10k-rx-paddr-mpdus", rxPaddrMpdus);
     publishNumber(service, "ath10k-rx-paddr-fragment-indications", rxPaddrFragmentInds);
+    publishNumber(service, "ath10k-rx-paddr-offload-indications", rxPaddrOffloadInds);
+    publishNumber(service, "ath10k-rx-paddr-offload-drops", rxPaddrOffloadDrops);
     publishNumber(service, "ath10k-rx-frag-indications", rxFragIndications);
     publishNumber(service, "ath10k-rx-frag-unsupported-drops", rxFragUnsupportedDrops);
     publishNumber(service, "ath10k-fast-scan-completions", fastScanCompletions);
@@ -10241,6 +10243,10 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
     const UInt32 count = indication.count;
     if (indication.fragment)
         ++rxPaddrFragmentInds;
+    if (indication.offload) {
+        ++rxPaddrOffloadInds;
+        rxPaddrOffloadDrops += count;
+    }
 
     // Validate the whole indication before changing any ownership. Linux
     // ath10k removes each returned paddr from its live-buffer lookup; a stale
@@ -10266,7 +10272,10 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
         }
         ids[n] = static_cast<UInt16>(id);
         lengths[n] = entry.msduLength;
-        statuses[n] = (entry.firmwareDescriptor & 0x01u) ? 8u : 1u;
+        // Offload payloads have a distinct Linux ath10k processing path.
+        // Until that path is implemented, keep ownership handling but fail closed.
+        statuses[n] = (indication.offload ||
+                       (entry.firmwareDescriptor & 0x01u)) ? 8u : 1u;
     }
 
     if (!httRxOwnership.takeFirmwareBatch(ids, count)) {
@@ -11528,6 +11537,7 @@ attach(IOPCIDevice *device)
     rxRingReposts = 0;
     rxPaddrInds = rxPaddrMpdus = 0;
     rxPaddrFragmentInds = 0;
+    rxPaddrOffloadInds = rxPaddrOffloadDrops = 0;
     rxFragIndications = rxFragUnsupportedDrops = 0;
     rxPaddrOwnershipErrors = rxPaddrNotDone = rxPaddrRecycled = 0;
     rxPaddrRecycleFailures = 0;
