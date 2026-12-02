@@ -10286,7 +10286,7 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
         ++rxIndBad;
         ++rxPaddrOwnershipErrors;
         rxDropped += count;
-        IOLog("Ath10kHal: HTT PADDR duplicate/stale ownership batch rejected count=%u fw-owned=%u host-owned=%u\\n",
+        IOLog("Ath10kHal: HTT PADDR duplicate/stale ownership batch rejected count=%u fw-owned=%u host-owned=%u\n",
               count, httRxOwnership.firmwareOwnedCount(),
               httRxOwnership.hostOwnedCount());
         return;
