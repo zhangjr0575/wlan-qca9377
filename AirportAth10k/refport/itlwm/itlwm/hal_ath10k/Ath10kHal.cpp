@@ -10190,9 +10190,9 @@ serviceHttRxIndication(const UInt8 *f, UInt32 bytes)
 //   f+14   地址条数
 //   f+16   起每 8 字节：[u32 addr][u16 msdu_len][u8 fw_desc][u8 reserved]；fw_desc bit0 = discard
 bool Ath10kHal::
-queueRxPaddrRetry(UInt32 id, UInt32 status)
+queueRxPaddrRetry(UInt32 id, UInt32 status, UInt32 msduLength)
 {
-    if (!rxPaddrPending.push(id, static_cast<UInt8>(status))) {
+    if (!rxPaddrPending.push(id, static_cast<UInt8>(status), static_cast<UInt16>(msduLength))) {
         ++rxPaddrPendingDrops;
         ++rxDropped;
         return false;
@@ -10219,7 +10219,7 @@ retryPendingRxPaddr()
         if (!rxPaddrPending.pop(item))
             break;
         ++rxPaddrPendingRetries;
-        serviceOneRxPaddr(item.id, item.status);
+        serviceOneRxPaddr(item.id, item.status, item.msduLength);
     }
 }
 
@@ -10246,10 +10246,18 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
     // ath10k removes each returned paddr from its live-buffer lookup; a stale
     // or repeated address must not be delivered or posted a second time.
     UInt16 ids[64]{};
+    UInt16 lengths[64]{};
+    UInt8 statuses[64]{};
     for (UInt32 n = 0; n < count; ++n) {
-        const UInt32 address = Ath10k::wmiReadLE32(f + 16 + 8 * n);
+        Ath10k::RXPaddrEntry entry{};
+        if (!Ath10k::parseRXPaddrEntry(f, bytes, n, entry)) {
+            ++rxIndBad;
+            ++rxPaddrOwnershipErrors;
+            ++rxDropped;
+            return;
+        }
         UInt32 id = 0;
-        if (!Ath10k::httRxBufferId(address, httRxPool.dmaAddress(),
+        if (!Ath10k::httRxBufferId(entry.address, httRxPool.dmaAddress(),
                                    Ath10k::kHTTRxPosted, id)) {
             ++rxIndBad;
             ++rxPaddrOwnershipErrors;
@@ -10257,6 +10265,8 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
             return;
         }
         ids[n] = static_cast<UInt16>(id);
+        lengths[n] = entry.msduLength;
+        statuses[n] = (entry.firmwareDescriptor & 0x01u) ? 8u : 1u;
     }
 
     if (!httRxOwnership.takeFirmwareBatch(ids, count)) {
@@ -10274,26 +10284,20 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
     if (!httRxPool.syncFromDevice()) {
         ++rxPaddrPoolSyncFailures;
         for (UInt32 n = 0; n < count; ++n) {
-            const UInt8 fwDesc = f[22 + 8 * n];
-            const UInt32 status = (fwDesc & 0x01) ? 8u : 1u;
-            (void)queueRxPaddrRetry(ids[n], status);
+            (void)queueRxPaddrRetry(ids[n], statuses[n], lengths[n]);
         }
         return; // keep the batch host-owned and retry after a later pump.
     }
 
     for (UInt32 n = 0; n < count; ++n) {
-        const UInt8 fwDesc = f[22 + 8 * n];
-        // This is the in-order PADDR indication's frag metadata bit, not
-        // the separate HTT RX_FRAG_IND message type. Linux ath10k records this
-        // bit but still processes the returned PADDR list normally. Preserve
-        // ordinary per-address discard handling and let net80211 inspect frames.
-        const UInt32 status = (fwDesc & 0x01) ? 8u : 1u;
-        serviceOneRxPaddr(ids[n], status);
+        // Linux's in-order path uses the per-entry msdu_len as payload length;
+        // fw_desc bit 0 is the per-entry discard indication.
+        serviceOneRxPaddr(ids[n], statuses[n], lengths[n]);
     }
 }
 
 void Ath10kHal::
-serviceOneRxPaddr(UInt32 id, UInt32 status)
+serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
 {
     ++rxPaddrMpdus;
     ++rxMpdus;
@@ -10312,13 +10316,13 @@ serviceOneRxPaddr(UInt32 id, UInt32 status)
     if (!(Ath10k::wmiReadLE32(buf + 4) & 0x80000000u)) {
         ++rxNotDone;
         ++rxPaddrNotDone;
-        (void)queueRxPaddrRetry(id, status);
+        (void)queueRxPaddrRetry(id, status, msduLength);
         return;
     }
 
     bool delivered = false;
     if (status == 1) {
-        const UInt32 length = Ath10k::wmiReadLE32(buf + 24) & 0x3fffu;
+        const UInt32 length = msduLength;
         const UInt32 mode = (Ath10k::wmiReadLE32(buf + 32) >> 8) & 3u;
         const UInt8 *frame = buf + 300;
         if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - 300) {
