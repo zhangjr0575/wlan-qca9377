@@ -7285,7 +7285,7 @@ runJoinCompleteLocked()
         joinStage = 6;
         // 参考实现在 vdev up 后**不重发** RX_RING_CFG，也不重置索引页。
         // 我们过去每次都 bzero 整环并重发配置；真机 M1d43 在 Up 之后固件断言。
-        // 默认改为不动环；需要对照实验时用 boot-arg ath10k_rxcfg_on_up=1 恢复。
+        // 默认保持原环；ath10k_rxcfg_on_up 已被安全熔断，不能重新启用此实验路径。
         if (joinRxCfgOnUp) {
             if (!repostHttRxRing())
                 IOLog("Ath10kHal: RX ring repost after vdev-up FAILED\n");
