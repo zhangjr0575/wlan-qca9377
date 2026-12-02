@@ -1275,3 +1275,7 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 
 - 将 PADDR offload 与 per-entry discard 的合并决策抽为纯逻辑 helper，
   生产 dispatch 与单测共用；新增覆盖两种 discard 来源及组合情况的测试。
+
+- 修正 PADDR 诊断计数单位：in-order PADDR 列表的每个 descriptor 是 MSDU
+  entry，不能直接等同 MPDU；将 `ath10k-rx-paddr-mpdus` 改为
+  `ath10k-rx-paddr-msdus`，PADDR 路径不再误增通用 MPDU 计数。
