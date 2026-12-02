@@ -1487,3 +1487,11 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 若 BAR0 不可用、reset 寄存器不可读或 reset 写入失败，detach 直接中止，不执行 `ifdetach()`、`releaseAll()` 或 BAR unmap，保留 DMA memory，避免设备仍访问已释放内存。
 - 成功路径中 `releaseTargetWake()` 会因 reset helper 清除 `wakeAsserted` 而跳过 MMIO；`releaseAll()` 随后只释放 host allocations 并解除 BAR 映射，不再对 target CE registers 做 deinit/readback。
 - 这是基于 upstream reset 语义建立的 teardown 安全门槛，尚未在 QCA9377 真机验证“保持 SOC_GLOBAL_RESET 期间 macOS PCI BAR unmap/资源释放”的行为。仍需在关键里程碑由用户执行编译与真机 detach/reattach 测试；本轮未执行本机编译或硬件测试。
+
+
+## Partial CE programming teardown coverage (2026-12-02)
+
+- 进一步审查 `initCopyEnginePipes()` 发现，`cePipesProgrammed` 仅在所有 CE 初始化成功后才置 true；若中途失败且 `deinitCopyEnginePipes()` 回滚也失败，已有 CE 可能仍引用 DMA ring，但原 teardown guard 会漏判。
+- 新增 `cePipesMayBeActive`：开始 CE 初始化尝试前即置 true；只有全部 CE deinit/readback 成功，或 teardown 全局复位成功后才清除。detach guard 现在同时检查 `cePipesMayBeActive`、`cePipesProgrammed` 和 `httSetupStage >= 2`。
+- `releaseCERings()` 不擅自清除不确定状态；只有 quiesce 或完整 deinit 成功才清除该标志，避免单纯释放 host ring 后掩盖 target 仍可能持有 DMA 地址的事实。
+- 本轮未执行本机编译、单测或真机验证。
