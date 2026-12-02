@@ -643,11 +643,16 @@ deinitOneCopyEnginePipe(UInt32 ceId)
 
     if (cfg.srcEntries != 0) {
         UInt32 ctrl1 = 0xffffffffu;
-        ok &= regs.read32(base + Ath10k::kCECtrl1, ctrl1);
-        ctrl1 &= ~Ath10k::kCECtrl1DmaxMask;
+        const bool ctrlReadable = regs.read32(base + Ath10k::kCECtrl1, ctrl1);
+        ok &= ctrlReadable;
+        if (ctrlReadable) {
+            ctrl1 &= ~Ath10k::kCECtrl1DmaxMask;
+            ok &= regs.write32(base + Ath10k::kCECtrl1, ctrl1);
+        } else {
+            IOLog("Ath10kHal: CE%u deinit ERROR ctrl1 unreadable; skip control write\n", ceId);
+        }
         ok &= regs.write32(base + Ath10k::kCESrcRingBaseLo, 0);
         ok &= regs.write32(base + Ath10k::kCESrcRingSize, 0);
-        ok &= regs.write32(base + Ath10k::kCECtrl1, ctrl1);
         ok &= regs.write32(base + Ath10k::kCESrcWatermark, 0);
     }
     if (cfg.dstEntries != 0) {
