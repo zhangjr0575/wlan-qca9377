@@ -252,3 +252,15 @@ A source-level audit of the production HAL established the following facts:
 - This does not yet implement multi-buffer monitor-mode A-MSDU reconstruction
   or legacy RX_FRAG_IND. RX recycle remains disabled. Tests were updated but have
   not been executed; Sequoia build remains unverified.
+
+
+## PADDR payload window validation (2026-12-02)
+
+- 将普通 in-order PADDR entry 的 `msdu_len` 边界检查抽成纯逻辑
+  `rxPayloadWindowValid()`：先验证 payload offset 不超过 DMA buffer，
+  再以减法后的剩余窗口检查最小/最大长度，避免无符号减法下溢。
+- 生产 PADDR dispatch 使用同一 helper，当前固定 payload offset 为 300，
+  pool buffer 为 2048 bytes，普通 802.11 交付最小长度仍为 24 bytes。
+- 单测覆盖最小长度前/正好边界、最大 payload window、超出 1 byte、
+  offset 超过 buffer 及 buffer 小于 offset。测试代码已更新但尚未执行；
+  不代表生产构建或真机 RX 已通过。
