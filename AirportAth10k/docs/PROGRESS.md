@@ -1440,3 +1440,10 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 这是一项安全熔断，不是 reset/recovery 实现。真正恢复仍需先证明固件停止
   DMA/旧 ring 不再被访问，再完成新 ring 配置和 ownership generation 切换。
   本次未执行本机编译或硬件验证。
+
+## HTT RX_RING_CFG one-shot submission guard (2026-12-02)
+
+- 复核 runHTTRxSetup() 生命周期：当前仅在 bring-up 阶段调用，但函数本身没有防止重复调用；成功提交 RX_RING_CFG 后会清空 ordered queue 并重置 firmware-posted ownership。若未来某条恢复/重试路径再次调用，提交命令不等于旧固件 DMA 已停止，清空队列会丢失仍由主机隔离的 buffer 记录。
+- 增加 one-shot latch：RX_RING_CFG 提交前先把 setup stage 锁定为 2；即使 httSubmitCommand() 返回失败，也按结果可能不确定处理，拒绝再次重写/发布 RX ring。后续调用返回 htt-ringcfg-already-attempted，不清队列、不重置 ownership。
+- 仅在启动初始化 stage 尚未到达 2 时允许首次配置；这不是 DMA quiesce 或 recovery 实现。真正恢复仍需有明确固件停止 DMA 的证据及 ownership generation 切换。
+- 本次未执行本机编译、单测或真机验证；RX recycle 继续关闭。
