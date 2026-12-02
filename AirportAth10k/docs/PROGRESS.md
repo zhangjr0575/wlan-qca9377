@@ -1326,3 +1326,22 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   group-wide pending/retry、整组 ownership/rollback，并确认 Native Wi-Fi
   与 Ethernet-II 两种 decap 的 macOS 交付契约。任何成员未就绪时整组不得
   部分交付或回收。RX recycle 继续关闭；本环境未运行测试或构建。
+
+
+## A-MSDU delivery contract review (2026-12-02)
+
+- 对照 Linux ath10k 与 mac80211 发现：Linux 并非把普通 in-order A-MSDU
+  成员拼成一个伪造的 802.11 帧，而是按顺序逐个提交 MSDU；除最后一个外，
+  每个成员带 `RX_FLAG_AMSDU_MORE`，后续成员还带
+  `RX_FLAG_ALLOW_SAME_PN`，让 mac80211 正确处理共享 MPDU sequence/PN
+  的重复与重放检查。
+- 当前 macOS HAL 对每个 Native Wi-Fi 帧调用普通 net80211 输入路径，
+  尚未确认 IO80211/net80211 是否存在等价的 A-MSDU 子帧元数据接口。
+  因此不能仅凭 Linux 行为就把每个 Native Wi-Fi 成员作为普通独立帧提交；
+  这可能触发 duplicate sequence 或 replay 误判。
+- Ethernet-II decap 的每个 entry 本身是独立 Ethernet frame，最终可逐条走
+  BSD input；但必须先等完整 group 的全部成员就绪并校验成功，避免前半组
+  已交付、后半组异常的部分交付。
+- A-MSDU accumulator 已扩展保存每个成员的 decap format、buffer ID 与长度。
+  Native Wi-Fi A-MSDU 交付仍保持阻断，待确认 macOS API contract 或实现
+  经验证的适配；不得在未确认固件 payload layout 前拼接伪造 802.11 frame。
