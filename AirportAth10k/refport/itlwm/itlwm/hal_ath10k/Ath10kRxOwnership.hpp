@@ -118,6 +118,18 @@ struct RXPaddrEntry {
     uint8_t reserved = 0;
 };
 
+// Validate a descriptor-stripped payload length against its fixed DMA buffer
+// window without allowing offset subtraction to underflow.
+inline bool rxPayloadWindowValid(uint32_t payloadLength,
+                                 uint32_t payloadOffset,
+                                 uint32_t bufferBytes,
+                                 uint32_t minimumLength) {
+    if (payloadOffset > bufferBytes)
+        return false;
+    return payloadLength >= minimumLength &&
+           payloadLength <= bufferBytes - payloadOffset;
+}
+
 // Explicit PADDR indication header parser. The fragment bit belongs to the
 // indication header (byte 9), while discard is carried per address entry.
 inline bool parseRXPaddrHeader(const uint8_t *frame, uint32_t bytes,
