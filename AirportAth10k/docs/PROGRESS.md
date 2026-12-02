@@ -1345,3 +1345,24 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - A-MSDU accumulator 已扩展保存每个成员的 decap format、buffer ID 与长度。
   Native Wi-Fi A-MSDU 交付仍保持阻断，待确认 macOS API contract 或实现
   经验证的适配；不得在未确认固件 payload layout 前拼接伪造 802.11 frame。
+
+
+## A-MSDU accumulator hard化与接收栈契约 (2026-12-02)
+
+- 强化 `RXAMSDUGroup`：拒绝零长度成员；同一聚合组必须使用一致的
+  decap format；格式不一致时整组清空。已增加相应测试。
+- itlwm 使用的 OpenBSD 派生 net80211 接收路径通过 MPDU QoS 头中的
+  A-MSDU-present bit 判断聚合帧，并由 `ieee80211_amsdu_decap()` 解析
+  一个完整 mbuf 中串行排列的子帧；它没有 Linux mac80211 那种逐 MSDU
+  `RX_FLAG_AMSDU_MORE` / `RX_FLAG_ALLOW_SAME_PN` 旁带元数据契约。
+- 因此，当前 `deliverRx80211Frame()` 不能把固件拆分出的 Native Wi-Fi
+  A-MSDU 成员当成普通独立 802.11 帧提交；也不能在未证明每个 PADDR
+  成员的 header/payload 布局、原始 QoS/sequence/security 元数据可保留前
+  直接拼接。Native Wi-Fi 非 standalone 成员继续 fail-closed。
+- 现有 PADDR worker 对 DONE 成员立即处理，对未 DONE 成员单独放入
+  `RXPendingQueue` 延后重试。这会导致后续已就绪 entry 越过较早的 pending
+  entry。生产接入分组前，必须先改成统一的、有序 per-buffer work queue
+  或等价的序列事务队列；只有整组成员均 DONE、DMA 同步、验证和 ownership
+  检查全部完成后才允许交付。当前 helper 本身没有解决生产顺序问题。
+- Ethernet-II 成员仍可考虑在完整 group 验证后逐条 BSD input。本次没有
+  开启生产分组或 RX recycle。
