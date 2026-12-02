@@ -1366,3 +1366,20 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   检查全部完成后才允许交付。当前 helper 本身没有解决生产顺序问题。
 - Ethernet-II 成员仍可考虑在完整 group 验证后逐条 BSD input。本次没有
   开启生产分组或 RX recycle。
+
+
+## 有序 PADDR work queue 基础设施（2026-12-02）
+
+- 新增无动态分配的 `RXOrderedQueue<BufferCount>`，作为生产接入前的状态机基础。
+  与旧的“只保存未就绪项”的 retry queue 不同，新队列支持整批原子入队；
+  容量不足、重复 ID 或批内重复时不会只入队一部分。
+- 仅提供非破坏性队首 peek 和精确 `commitHead(expected)`。队首 descriptor
+  未就绪时可以重复 peek，但不能提交后续 entry；提交校验 ID/status/length。
+- 单测增加 FIFO、队首阻塞、错误队首提交拒绝、空队列、环形回绕、批内重复、
+  容量溢出和 reset 覆盖。
+- 本次只新增 helper 和测试，尚未接入 `Ath10kHal`；生产路径仍有立即处理与
+  pending retry 分流问题。下一步必须先完成整批预检/原子入队，再改变 ownership，
+  worker 只处理队首。固件已归还但因队列容量/校验失败无法入队的 buffer，必须
+  保持 host-owned 并隔离，不能丢失 ID 或提前回收。
+- 当前环境未执行单测或 Sequoia 生产构建。RX recycle 继续关闭，Native Wi-Fi
+  A-MSDU 继续 fail-closed。
