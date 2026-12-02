@@ -1272,3 +1272,6 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   list 交给独立处理路径，当前 HAL 未实现，现对该 indication 的 entry
   fail-closed 丢弃并保留 ownership/DMA 同步流程。增加诊断计数和 flag
   parser 测试，尚未执行编译或测试。
+
+- 将 PADDR offload 与 per-entry discard 的合并决策抽为纯逻辑 helper，
+  生产 dispatch 与单测共用；新增覆盖两种 discard 来源及组合情况的测试。
