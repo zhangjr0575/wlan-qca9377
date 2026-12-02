@@ -145,6 +145,7 @@ inline bool rxMsduIsStandalone(uint32_t info0)
 struct RXAMSDUMember {
     uint16_t id = 0;
     uint16_t length = 0;
+    uint8_t decapFormat = 0;
 };
 
 enum class RXAMSDUAppendResult : uint8_t {
@@ -161,13 +162,13 @@ class RXAMSDUGroup {
     static_assert(MaxMembers > 0, "A-MSDU group capacity must not be empty");
 public:
     RXAMSDUAppendResult append(uint16_t id, uint16_t length,
-                               bool first, bool last) {
+                               uint8_t decapFormat, bool first, bool last) {
         if (first && last) {
             if (count_ != 0) {
                 clear();
                 return RXAMSDUAppendResult::Dropped;
             }
-            members_[0] = RXAMSDUMember{id, length};
+            members_[0] = RXAMSDUMember{id, length, decapFormat};
             count_ = 1;
             return RXAMSDUAppendResult::Complete;
         }
@@ -177,7 +178,7 @@ public:
                 clear();
                 return RXAMSDUAppendResult::Dropped;
             }
-            if (!appendMember(id, length))
+            if (!appendMember(id, length, decapFormat))
                 return RXAMSDUAppendResult::Dropped;
             return RXAMSDUAppendResult::Pending;
         }
@@ -202,13 +203,13 @@ public:
     void clear() { count_ = 0; }
 
 private:
-    bool appendMember(uint16_t id, uint16_t length) {
+    bool appendMember(uint16_t id, uint16_t length, uint8_t decapFormat) {
         if (count_ == MaxMembers)
             return false;
         for (uint32_t i = 0; i < count_; ++i)
             if (members_[i].id == id)
                 return false;
-        members_[count_++] = RXAMSDUMember{id, length};
+        members_[count_++] = RXAMSDUMember{id, length, decapFormat};
         return true;
     }
 
