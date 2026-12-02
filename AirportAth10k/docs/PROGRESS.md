@@ -1197,3 +1197,23 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   `NotVisible`。因此生产适配器若遇到同步失败必须映射为 `Uncertain`；
   该 helper 仍未接入 HAL，RX recycle 继续关闭。
 - 本次没有在本环境运行测试或 Sequoia 构建；测试代码已补充，不代表已通过。
+
+## HTT ring accounting / fragment indication audit (2026-12-02)
+
+- 复核生产 HAL 的 RX ring：2048 个地址槽，初始投递 1023 个 buffer；
+  producer index 初值为 1023，当前代码只写 index DMA page 的 word 0。
+  word 1 仅作为诊断读取，尚未证明它是可用的 firmware consumer cursor。
+- 因此不能臆造 consumer index/free-slot 公式；生产 refill 必须基于固件实际
+  返回的 PADDR buffer，并维持 bounded fill-level，不能无条件填满 2048 槽。
+  对照 Linux ath10k：refill 从共享 alloc_idx 继续追加，并明确限制 ring
+  常驻填充量低于半环，避免 refill overrun。
+- 发现 PADDR parser 的格式注释已标明 indication header 的 f[9] bit 6
+  是 fragment flag，但当前 parser 只解析 count 与每个地址的 discard flag，
+  没有处理 indication-level fragment。碎片指示不能直接按普通完整 MPDU
+  交付或回收，必须先对齐 ath10k fragment indication 语义和 buffer 生命周期。
+- 本轮只补充基于生产代码与 Linux ath10k 源码的审查结论，没有猜测性修改
+  producer/consumer 算法，没有启用 RX recycle，也没有部署 EFI。测试与
+  Sequoia 构建未在本环境执行。
+- 下一步：实现并测试保留 fragment 标志的 PADDR header parser，再对照
+  ath10k fragment indication handler 追踪 buffer ownership；之后才决定
+  bounded refill worker 的生产接入协议。
