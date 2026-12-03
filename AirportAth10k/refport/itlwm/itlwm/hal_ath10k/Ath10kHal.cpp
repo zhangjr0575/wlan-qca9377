@@ -9973,7 +9973,12 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
     }
 
     mgmtRetryPending = false;
-    mgmtRetryLength = 0;
+    // An asynchronous retry submits directly from mgmtRetryBuffer. Preserve
+    // that source copy until CE4 accepts the retry; a failed attempt must not
+    // erase the only frame image that can be retried later.
+    const bool retryBufferIsSource = frame == mgmtRetryBuffer;
+    if (!internal || !retryBufferIsSource)
+        mgmtRetryLength = 0;
     if (!internal)
         mgmtRetryCount = 0;
 
