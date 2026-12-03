@@ -6282,10 +6282,9 @@ scanTick()
     }
 
     bool dataTxRecoveryWanted = false;
-    if (!txQueueLock || IOLockTryLock(txQueueLock)) {
+    if (txQueueLock && IOLockTryLock(txQueueLock)) {
         dataTxRecoveryWanted = dataTxRecoveryRequested;
-        if (txQueueLock)
-            IOLockUnlock(txQueueLock);
+        IOLockUnlock(txQueueLock);
     }
     if (dataTxRecoveryWanted && !firmwareCrash && !shuttingDown &&
         joinStage >= 7) {
@@ -6327,7 +6326,7 @@ scanTick()
         assocTxCount > 0 && assocTxCount < 6 &&
         scanTickCount > assocLastTxTick &&
         wmiTxBuffer.allocated() && txFrameBuffer.allocated() &&
-        (!txQueueLock || IOLockTryLock(txQueueLock))) {
+        txQueueLock && IOLockTryLock(txQueueLock)) {
         auto *w = static_cast<UInt8 *>(txFrameBuffer.virtualAddress());
         bcopy(assocOriginalBuffer, w, assocOriginalLength);
         const UInt32 variant = assocTxCount % 3;
@@ -6590,8 +6589,13 @@ static UInt32 ath10kJoinCmdSlot(const char *stage)
 bool Ath10kHal::
 joinLockAcquire(const char *who)
 {
-    if (!joinLock)
-        return true;
+    if (!joinLock) {
+        ++joinLockFails;
+        joinStatus = "join-lock-unavailable";
+        IOLog("Ath10kHal: JOIN blocked (serialization lock unavailable, %s)\n",
+              who ? who : "?");
+        return false;
+    }
     if (!IOLockTryLock(joinLock)) {
         ++joinLockWaits;
         IOLog("Ath10kHal: JOIN 序列等待互斥锁（%s）等待=%u\n",
@@ -6869,8 +6873,9 @@ stopFirmwareScan(const char *stage)
 bool Ath10kHal::
 runJoinPrepare()
 {
+    if (!joinLockAcquire("prepare"))
+        return false;
     joinSequenceActive = true;
-    joinLockAcquire("prepare");
     const bool ok = runJoinPrepareLocked();
     joinSequenceActive = false;
     httTxKind = 0;
@@ -6903,8 +6908,9 @@ runJoinComplete()
         ++joinCompleteSkips;
         return true;
     }
+    if (!joinLockAcquire("complete"))
+        return false;
     joinSequenceActive = true;
-    joinLockAcquire("complete");
     const bool ok = runJoinCompleteLocked();
     joinSequenceActive = false;
     joinLockRelease();
@@ -6916,8 +6922,9 @@ runJoinComplete()
 bool Ath10kHal::
 installKey(struct ieee80211_node *ni, struct ieee80211_key *k)
 {
+    if (!joinLockAcquire("set-key"))
+        return false;
     joinSequenceActive = true;
-    joinLockAcquire("set-key");
     const bool ok = installKeyLocked(ni, k);
     joinSequenceActive = false;
     joinLockRelease();
@@ -9527,16 +9534,12 @@ enqueueNewState(enum ieee80211_state nstate, int arg)
     if (shuttingDown)
         return;
     if (!stateQueueLock) {
-        // 队列锁不可用时退化成同步执行（功能正确性优先）
-        if (nstate == IEEE80211_S_AUTH) {
-            if (joinEnabled) runJoinPrepare();
-        } else if (nstate == IEEE80211_S_RUN) {
-            if (joinEnabled) runJoinComplete();
-        }
-        if (defaultNewState)
-            defaultNewState(&ic, nstate, arg);
-        if (nstate >= IEEE80211_S_AUTH)
-            startRxPump();
+        // 多个上下文可能同时请求状态转换；没有队列锁时绝不退化为同步
+        // 执行，否则 RX pump 与扫描 worker 会并发操作同一 WMI/连接状态。
+        ++joinStateDrops;
+        joinStatus = "state-queue-lock-unavailable";
+        IOLog("Ath10kHal: newstate=%d dropped (state queue lock unavailable)\n",
+              (int)nstate);
         return;
     }
 
@@ -9573,8 +9576,9 @@ runJoinWork()
 
     for (;;) {
         if (cleanupPending) {
+            if (!joinLockAcquire("cleanup"))
+                break;
             cleanupPending = false;
-            joinLockAcquire("cleanup");
             if (!cleanupPreviousConnection())
                 IOLog("Ath10kHal: 异步清理上一轮 PEER/VDEV 未完全成功\n");
             joinLockRelease();
@@ -9831,10 +9835,9 @@ serviceMgmtQueue()
 {
     if (!joinEnabled || shuttingDown || !attached)
         return;
-    // 三个并发入口（BSD ath_start / CE1 泵 handleHTTMessage / txCall runTxService）
-    // 共用 CE4 唯一在途槽：拿不到锁的一方交给 txCall 2ms 后补泵，绝不阻塞。
+    // 三个并发入口共用 CE4 唯一在途槽；锁缺失时禁止发送，不允许无锁回退。
     if (!txQueueLock) {
-        serviceMgmtQueueLocked();
+        joinStatus = "tx-queue-lock-unavailable";
         return;
     }
     if (!IOLockTryLock(txQueueLock)) {
@@ -10089,9 +10092,9 @@ serviceDataQueue()
 {
     if (!joinEnabled || shuttingDown || !attached)
         return;
-    // 同 serviceMgmtQueue：TX 队列串行锁，拿不到就交给 txCall 补泵。
+    // 同 serviceMgmtQueue：锁缺失时禁止修改 TX 在途槽或提交 DMA。
     if (!txQueueLock) {
-        serviceDataQueueLocked();
+        joinStatus = "tx-queue-lock-unavailable";
         return;
     }
     if (!IOLockTryLock(txQueueLock)) {
@@ -11143,6 +11146,12 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
     if (!f || bytes < 12)
         return;
     const UInt8 type = f[8];
+    // TX completion mutates shared CE4/DMA ownership state; without its lock,
+    // ignore the event rather than racing submit/reclaim paths.
+    if ((type == 0x0e || type == 0x07) && !txQueueLock) {
+        joinStatus = "tx-queue-lock-unavailable";
+        return;
+    }
     if (type == 0x0e) {                      // MGMT_TX_COMPLETION
         if (bytes < 20)
             return;
@@ -11413,6 +11422,10 @@ runTxService()
 {
     if (txWorkRunning || shuttingDown)
         return;
+    if (!txQueueLock) {
+        joinStatus = "tx-queue-lock-unavailable";
+        return;
+    }
     txWorkRunning = true;
     ++txServiceRuns;
 
@@ -11519,9 +11532,9 @@ void Ath10kHal::
 ath_watchdog(struct _ifnet *ifp)
 {
     auto *self = static_cast<Ath10kHal *>(ifp->if_softc);
-    if (!self)
+    if (!self || !self->txQueueLock)
         return;
-    if (self->txQueueLock && !IOLockTryLock(self->txQueueLock))
+    if (!IOLockTryLock(self->txQueueLock))
         return;
     self->serviceTxWatchdog();
     if (self->txQueueLock)
