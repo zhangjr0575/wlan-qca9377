@@ -10492,42 +10492,61 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
 bool Ath10kHal::
 repostHttRxRing()
 {
-    if (!httRxPool.allocated() || !httRxRing.allocated() || !httRxIndex.allocated())
+    // This optional vdev-up path shares CE4 and httTxBuffer with runtime TX.
+    // Serialize the entire ring rewrite + HTT command, not just ce4Submit().
+    if (!txQueueLock || !IOLockTryLock(txQueueLock)) {
+        joinStatus = "htt-rx-repost-tx-lock";
         return false;
-    auto *ring = static_cast<UInt8 *>(httRxRing.virtualAddress());
-    bzero(ring, static_cast<size_t>(httRxRing.length()));
-    for (UInt32 i = 0; i < Ath10k::kHTTRxPosted; ++i) {
-        Ath10k::htcWriteLE32(ring + 4 * i,
-            static_cast<UInt32>(httRxPool.dmaAddress() +
-                                static_cast<UInt64>(i) * Ath10k::kHTTRxBufferBytes));
-        if (httRxIds)
-            httRxIds[i] = static_cast<UInt16>(i);
     }
-    httRxReadIdx = 0;
-    httRxWriteIdx = Ath10k::kHTTRxPosted;
-    Ath10k::htcWriteLE32(static_cast<UInt8 *>(httRxIndex.virtualAddress()),
-                         Ath10k::kHTTRxPosted);
-    OSSynchronizeIO();
-    if (!httRxPool.syncForDevice() || !httRxRing.syncForDevice() ||
-        !httRxIndex.syncForDevice())
-        return false;
 
-    // 同时重发 HTT RX_RING_CFG（HTT service 不走 credit）
-    if (!httTxBuffer.allocated())
-        return false;
-    UInt8 *frame = static_cast<UInt8 *>(httTxBuffer.virtualAddress());
-    const UInt32 bytes = Ath10k::buildHTTRxRingCfg(
-        frame, 64, httEndpoint, mgmtTxSeq++, httRxIndex.dmaAddress(),
-        httRxRing.dmaAddress());
-    if (!bytes || !httSubmitCommand(bytes, 1200)) {
+    bool ok = false;
+    do {
+        // A consumed CE4 descriptor is not enough: its HTT completion may
+        // still be outstanding, so keep every TX slot and buffer untouched.
+        if (httTxOwned || dataTxPending > 0) {
+            joinStatus = "htt-rx-repost-tx-busy";
+            break;
+        }
+        if (!httRxPool.allocated() || !httRxRing.allocated() ||
+            !httRxIndex.allocated() || !httTxBuffer.allocated())
+            break;
+
+        auto *ring = static_cast<UInt8 *>(httRxRing.virtualAddress());
+        bzero(ring, static_cast<size_t>(httRxRing.length()));
+        for (UInt32 i = 0; i < Ath10k::kHTTRxPosted; ++i) {
+            Ath10k::htcWriteLE32(ring + 4 * i,
+                static_cast<UInt32>(httRxPool.dmaAddress() +
+                                    static_cast<UInt64>(i) * Ath10k::kHTTRxBufferBytes));
+            if (httRxIds)
+                httRxIds[i] = static_cast<UInt16>(i);
+        }
+        httRxReadIdx = 0;
+        httRxWriteIdx = Ath10k::kHTTRxPosted;
+        Ath10k::htcWriteLE32(static_cast<UInt8 *>(httRxIndex.virtualAddress()),
+                             Ath10k::kHTTRxPosted);
+        OSSynchronizeIO();
+        if (!httRxPool.syncForDevice() || !httRxRing.syncForDevice() ||
+            !httRxIndex.syncForDevice())
+            break;
+
+        // The lock remains held while httSubmitCommand uses the shared CE4.
+        UInt8 *frame = static_cast<UInt8 *>(httTxBuffer.virtualAddress());
+        const UInt32 bytes = Ath10k::buildHTTRxRingCfg(
+            frame, 64, httEndpoint, mgmtTxSeq++, httRxIndex.dmaAddress(),
+            httRxRing.dmaAddress());
+        if (!bytes || !httSubmitCommand(bytes, 1200)) {
+            ++rxRingReposts;
+            break;
+        }
+        rxPaddrOrdered.clear();
+        httRxOwnership.resetFirmwarePosted();
         ++rxRingReposts;
-        return false;
-    }
-    rxPaddrOrdered.clear();
-    httRxOwnership.resetFirmwarePosted();
-    ++rxRingReposts;
-    IOLog("Ath10kHal: HTT RX ring reposted after vdev start (#%u)\n", rxRingReposts);
-    return true;
+        IOLog("Ath10kHal: HTT RX ring reposted after vdev start (#%u)\n", rxRingReposts);
+        ok = true;
+    } while (false);
+
+    IOLockUnlock(txQueueLock);
+    return ok;
 }
 
 // ---------------------------------------------------------------------------
