@@ -1027,6 +1027,7 @@ public:
     UInt32 mgmtTxAsyncRetries;              // 完成事件报错后的重发次数
     UInt32 mgmtTxTimeouts;                  // 完成事件超时次数
     UInt32 txCe4Stalls;                     // 超时但 CE4 描述符仍未被消费的次数
+    bool   txCe4StallLogged;                 // 同一在途 DMA 卡死只记录一次
     // M1d68：忙时"让一让"的计数（不是丢弃），并立刻安排补泵
     // M1d70：HTT RX 上的管理帧计数（关联响应/deauth 走这条路）
     // ---- M1d71：HTC 信用取证（一次开机判定四个假设）----

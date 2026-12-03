@@ -10015,6 +10015,7 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
     httTxComplete = false;
     httTxStatus = 0;
     httTxOwned = true;
+    txCe4StallLogged = false;
     httTxKind = 1;
     mgmtTxLastSubtype = length >= 2 ? static_cast<UInt32>(frame[0] & 0xf0) : 0xff;
     mgmtTxLastLen = length;
@@ -11173,6 +11174,7 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
         ++mgmtTxStatusHist[httTxStatus < 5 ? httTxStatus : 4];
         httTxComplete = true;
         httTxOwned = false;
+        txCe4StallLogged = false;
         if (httTxStatus == 0) {
             ++mgmtTxCompleted;
             if (mgmtTxLastSubtype == 0x00)
@@ -11473,11 +11475,15 @@ runTxService()
             const UInt32 age = static_cast<UInt32>(ath10kElapsedMs(httTxStartAbs));
             if (Ath10k::txShouldReclaim(slot, age, 600)) {
                 if (!ce4DescriptorConsumed()) {
+                    // Timeout is not proof that CE4 stopped reading this DMA.
+                    // Keep httTxOwned and all backing buffers pinned until the
+                    // device advances its read index or a target reset is confirmed.
                     ++txCe4Stalls;
-                    if (age < 3000) {
-                        managementStall = true;
-                    } else {
-                        IOLog("Ath10kHal: CE4 描述符 %u 超过 3 s 未被消费，放弃管理帧\n",
+                    managementStall = true;
+                    if (age >= 3000 && !txCe4StallLogged) {
+                        txCe4StallLogged = true;
+                        joinStatus = "ce4-descriptor-stalled";
+                        IOLog("Ath10kHal: CE4 描述符 %u 超过 3 s 未被消费；保留 DMA 所有权，等待设备复位\n",
                               httTxNext);
                     }
                 }
@@ -11877,6 +11883,7 @@ attach(IOPCIDevice *device)
     scanStopTimeouts = 0;
     scanAbortRequested = false;
     txCe4Stalls = 0;
+    txCe4StallLogged = false;
     mgmtTxDeferred = 0;
     rxMgmtFrames = 0;
     wmiPumpCalls = 0;
