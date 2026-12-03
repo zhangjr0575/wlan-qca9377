@@ -2861,8 +2861,10 @@ armRuntimeRx()
     desc->address = static_cast<UInt32>(htcCtrlRxBuffer.dmaAddress());
     OSSynchronizeIO();
 
-    if (!ceDstRings[kRxCE].syncForDevice())
+    if (!ceDstRings[kRxCE].syncForDevice()) {
+        wmiRxPoisoned = true;
         return false;
+    }
 
     const UInt32 doorbell = Ath10k::ceBaseAddress(kRxCE) + Ath10k::kCEDstWriteIndex;
     UInt32 readback = 0xffffffffu;
@@ -3363,6 +3365,8 @@ armWmiRx()
 {
     static constexpr UInt32 kRxCE = 2;   // WMI T2H
 
+    if (wmiRxPoisoned)
+        return false;
     wmiRxArmed = false;
     const UInt32 entries = Ath10k::kCEHostConfig[kRxCE].dstEntries;
     if (!cePipesProgrammed || entries == 0 || !ceDstRings[kRxCE].allocated())
@@ -3406,6 +3410,7 @@ armWmiRx()
     UInt32 readback = 0xffffffffu;
     if (!regs.write32(doorbell, wmiRxNext) ||
         !regs.read32(doorbell, readback) || readback != wmiRxNext) {
+        wmiRxPoisoned = true;
         IOLog("Ath10kHal: WMI RX ERROR doorbell readback=%u expected=%u\n",
               readback, wmiRxNext);
         return false;
@@ -3435,6 +3440,7 @@ wmiRepostRx()
         !validateBMIPipeStructure(kRxCE, snap) ||
         snap.dstWriteIndex != wmiRxNext || snap.currentDstRead >= entries ||
         !ceDstRings[kRxCE].syncFromDevice()) {
+        wmiRxPoisoned = true;
         IOLog("Ath10kHal: WMI RX repost ERROR CE2 state w/r=%u/%u expected-next=%u\n",
               snap.dstWriteIndex, snap.currentDstRead, wmiRxNext);
         return false;
@@ -3444,6 +3450,7 @@ wmiRepostRx()
         ceDstRings[kRxCE].virtualAddress());
     auto *old = &ring[wmiRxSlot];
     if (!old->nbytes || old->address != static_cast<UInt32>(wmiRxBuffer.dmaAddress())) {
+        wmiRxPoisoned = true;
         IOLog("Ath10kHal: WMI RX repost ERROR old descriptor nbytes=%u addr=0x%08x\n",
               old->nbytes, old->address);
         return false;
@@ -3458,13 +3465,16 @@ wmiRepostRx()
     bzero(wmiRxBuffer.virtualAddress(), static_cast<size_t>(wmiRxBuffer.length()));
     OSSynchronizeIO();
 
-    if (!wmiRxBuffer.syncForDevice() || !ceDstRings[kRxCE].syncForDevice())
+    if (!wmiRxBuffer.syncForDevice() || !ceDstRings[kRxCE].syncForDevice()) {
+        wmiRxPoisoned = true;
         return false;
+    }
 
     const UInt32 doorbell = Ath10k::ceBaseAddress(kRxCE) + Ath10k::kCEDstWriteIndex;
     UInt32 readback = 0xffffffffu;
     if (!regs.write32(doorbell, next) ||
         !regs.read32(doorbell, readback) || readback != next) {
+        wmiRxPoisoned = true;
         IOLog("Ath10kHal: WMI RX repost ERROR doorbell readback=%u expected=%u\n",
               readback, next);
         return false;
@@ -3496,6 +3506,8 @@ wmiEnsureRxArmed()
 bool Ath10kHal::
 wmiEnsureRxArmedLocked()
 {
+    if (wmiRxPoisoned)
+        return false;
     if (wmiRxArmed)
         return true;
     if (wmiRxSlot == 0xffffffffu || wmiRxNext == 0xffffffffu)
@@ -3702,6 +3714,7 @@ wmiPumpOnceBody(bool &gotEvent)
         ceDstRings[kRxCE].virtualAddress());
     auto *desc = &ring[wmiRxSlot];
     if (!ceDstRings[kRxCE].syncFromDevice()) {
+        wmiRxPoisoned = true;
         wmiEventStatus = "wmi-rx-sync-failed";
         return false;
     }
@@ -3711,10 +3724,12 @@ wmiPumpOnceBody(bool &gotEvent)
 
     if (desc->address != static_cast<UInt32>(wmiRxBuffer.dmaAddress()) ||
         bytes > wmiRxBuffer.length()) {
+        wmiRxPoisoned = true;
         wmiEventStatus = "wmi-descriptor-invalid";
         return false;
     }
     if (!wmiRxBuffer.syncFromDevice()) {
+        wmiRxPoisoned = true;
         wmiEventStatus = "wmi-rx-buffer-sync-failed";
         return false;
     }
@@ -9271,6 +9286,7 @@ publishHardwareProperties()
 
     publishString(service, "ath10k-wmi-tx-fail", wmiTxFail ? wmiTxFail : "none");
     publishNumber(service, "ath10k-wmi-tx-poisoned", wmiTxPoisoned ? 1 : 0);
+    publishNumber(service, "ath10k-wmi-rx-poisoned", wmiRxPoisoned ? 1 : 0);
     publishNumber(service, "ath10k-wmi-tx-src-write", wmiTxSrcWrite);
     publishNumber(service, "ath10k-wmi-tx-src-read", wmiTxSrcRead);
     publishHex32(service, "ath10k-fw-indicator", fwIndicator);
@@ -11586,6 +11602,7 @@ attach(IOPCIDevice *device)
     bzero(htcPacketScratch, sizeof(htcPacketScratch));
     wmiRxSlot = wmiRxNext = 0xffffffffu;
     wmiRxArmed = false;
+    wmiRxPoisoned = false;
     runtimeRxArmed = false;
     runtimeRxPoisoned = false;
     wmiRxBytes = wmiEventId = wmiWaitMs = 0;
