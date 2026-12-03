@@ -6878,20 +6878,30 @@ runJoinPrepare()
     joinSequenceActive = true;
     const bool ok = runJoinPrepareLocked();
     joinSequenceActive = false;
-    httTxKind = 0;
-    httTxStartAbs = 0;
-    mgmtRetryCount = 0;
-    mgmtRetryLength = 0;
-    bzero(mgmtRetryBuffer, sizeof(mgmtRetryBuffer));
-    mgmtTxAsyncRetries = 0;
-    mgmtTxTimeouts = 0;
-    mgmtTxLastStatus = 0;
-    mgmtTxFailReason = "none";
-    txWatchdogRecoveries = 0;
-    txWatchdogBusy = false;
-    txServiceRuns = 0;
-    httTxCompletionSeen = 0;
-    httTxCompletionMismatch = 0;
+    // A failed/new prepare must not reset metadata or the retry image while
+    // the previous management frame is still owned by firmware.
+    bool canResetTxState = false;
+    if (txQueueLock) {
+        IOLockLock(txQueueLock);
+        canResetTxState = !httTxOwned;
+        IOLockUnlock(txQueueLock);
+    }
+    if (canResetTxState) {
+        httTxKind = 0;
+        httTxStartAbs = 0;
+        mgmtRetryCount = 0;
+        mgmtRetryLength = 0;
+        bzero(mgmtRetryBuffer, sizeof(mgmtRetryBuffer));
+        mgmtTxAsyncRetries = 0;
+        mgmtTxTimeouts = 0;
+        mgmtTxLastStatus = 0;
+        mgmtTxFailReason = "none";
+        txWatchdogRecoveries = 0;
+        txWatchdogBusy = false;
+        txServiceRuns = 0;
+        httTxCompletionSeen = 0;
+        httTxCompletionMismatch = 0;
+    }
     joinLockRelease();
     if (!in80211Input)
         drainDeferredRxFrames();
@@ -7319,6 +7329,19 @@ runJoinPrepareLocked()
         return false;
     if (joinStage >= 3)          // 已经准备过
         return true;
+    // Do not start a new VDEV/peer lifecycle while an earlier management TX
+    // still owns the shared HTT command/payload buffers.
+    if (!txQueueLock) {
+        joinStatus = "tx-queue-lock-unavailable";
+        return false;
+    }
+    IOLockLock(txQueueLock);
+    const bool managementTxStillOwned = httTxOwned;
+    IOLockUnlock(txQueueLock);
+    if (managementTxStillOwned) {
+        joinStatus = "join-mgmt-tx-pending";
+        return false;
+    }
     if (joinStage == 0) {
         // 参考实现：新连接前先删除上一轮 peer/vdev，避免残留状态。
         if (vdevStartIssued || vdevStarted || peerCreateIssued ||
@@ -11560,7 +11583,7 @@ runTxService()
                     mgmtTxFailReason = "timeout";
                     IOLog("Ath10kHal: 管理帧 TX 超时 id=%u age=%ums retry=%u\n",
                           slot.id, age, mgmtRetryCount);
-                    if (Ath10k::txRetryAllowed(slot, 3) && mgmtRetryLength) {
+                    if (Ath10k::txRetryAllowed(slot, 2) && mgmtRetryLength) {
                         mgmtRetryPending = true;
                         mgmtRetryDueAbs = mach_absolute_time() + 250ULL * 1000000ULL;
                         scheduleTxService(250);
