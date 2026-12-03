@@ -4175,8 +4175,12 @@ wmiSubmitCommand(UInt32 bytes, UInt32 &waitedMs)
     UInt32 readback = 0xffffffffu;
     if (!regs.write32(base + Ath10k::kCESrcWriteIndex, next) ||
         !regs.read32(base + Ath10k::kCESrcWriteIndex, readback) || readback != next) {
-        wmiTxFail = "doorbell";
-        IOLog("Ath10kHal: WMI TX doorbell FAILED readback=%u expected=%u\n",
+        // The doorbell may have reached the device even when the write/readback
+        // reports failure. A later read-pointer match is not sufficient proof
+        // that this exact submission was consumed; quarantine CE3 until reset.
+        wmiTxPoisoned = true;
+        wmiTxFail = "doorbell-poisoned";
+        IOLog("Ath10kHal: WMI TX doorbell FAILED; CE3 poisoned readback=%u expected=%u\n",
               readback, next);
         return false;
     }
