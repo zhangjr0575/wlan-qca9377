@@ -9996,6 +9996,12 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
 {
     if (!joinEnabled || !httEndpoint || httEndpoint == 0xff)
         return false;
+    if (!frame || length < 24 || length > kMgmtTxBufferBytes ||
+        !txFrameBuffer.allocated() || length > txFrameBuffer.length()) {
+        ++mgmtTxFailed;
+        joinStatus = "mgmt-tx-buffer";
+        return false;
+    }
     if (!ensureTargetAwake("mgmt-tx")) {
         ++mgmtTxFailed;
         joinStatus = "mgmt-tx-target-asleep";
@@ -10057,6 +10063,19 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
         assocHeadLen = length < sizeof(assocHead) ? length : sizeof(assocHead);
         bcopy(frame, assocHead, assocHeadLen);
     }
+
+    // HTT fragment DMA points at txFrameBuffer, not at the caller's source.
+    // Async retries originate in mgmtRetryBuffer, so stage every source into
+    // the actual DMA allocation before synchronizing and publishing it.
+    UInt8 *dmaFrame = static_cast<UInt8 *>(txFrameBuffer.virtualAddress());
+    if (!dmaFrame) {
+        ++mgmtTxFailed;
+        joinStatus = "mgmt-tx-buffer";
+        return false;
+    }
+    if (frame != dmaFrame)
+        bcopy(frame, dmaFrame, length);
+    frame = dmaFrame;
 
     // fragment 数组：[u32 addr][u32 len]
     UInt8 *frag = static_cast<UInt8 *>(txFragBuffer.virtualAddress());
