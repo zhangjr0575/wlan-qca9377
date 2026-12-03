@@ -11218,6 +11218,10 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
                 IOLockUnlock(txQueueLock);
             return;
         }
+        // Snapshot retry eligibility while txSlot() still represents the
+        // completed in-flight frame; ownership is cleared immediately below.
+        const bool retryEligible =
+            Ath10k::txRetryAllowed(txSlot(), 2) && mgmtRetryLength;
         httTxStatus = Ath10k::wmiReadLE32(f + 16);
         if (mgmtTxStatusHist[0] + mgmtTxStatusHist[1] + mgmtTxStatusHist[2] +
                 mgmtTxStatusHist[3] + mgmtTxStatusHist[4] == 0)
@@ -11241,7 +11245,7 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
             mgmtTxFailReason = "completion-status";
             mgmtTxLastStatus = httTxStatus;
             // 参考实现：管理帧发送失败后 250 ms 重试（最多 3 次）
-            if (Ath10k::txRetryAllowed(txSlot(), 2) && mgmtRetryLength) {
+            if (retryEligible) {
                 mgmtRetryPending = true;
                 mgmtRetryDueAbs = mach_absolute_time() + 250ULL * 1000000ULL;
                 scheduleTxService(250);
