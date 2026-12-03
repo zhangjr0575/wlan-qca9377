@@ -9902,6 +9902,13 @@ serviceMgmtQueueLocked()
     if (!joinEnabled || shuttingDown || !attached)
         return;
     serviceTxWatchdog();
+    // A failed completion owns the retry image until its retry is submitted
+    // or the bounded retry budget is exhausted. Do not dequeue a newer frame
+    // and overwrite mgmtRetryBuffer in the meantime.
+    if (mgmtRetryPending) {
+        scheduleTxService(50);
+        return;
+    }
     if (httTxOwned) {
         // M1d68：不再计"丢弃"——帧仍留在 ic_mgtq 里，只是这一轮没轮到。
         // 真正的问题是没人再来叫我们：原来只能等 1 Hz 的看门狗，
@@ -11607,10 +11614,20 @@ runTxService()
             ++mgmtRetryCount;
             ++mgmtTxAsyncRetries;
             ++mgmtRetryDeferred;
-            if (submitMgmtFrameOnce(mgmtRetryBuffer, mgmtRetryLength, true))
+            if (submitMgmtFrameOnce(mgmtRetryBuffer, mgmtRetryLength, true)) {
                 ++mgmtTxRetries;
-            else
+            } else {
                 mgmtTxFailReason = "retry-submit";
+                // A definite pre-submit failure leaves no firmware ownership.
+                // Keep the cached frame and retry within the same two-attempt
+                // budget; an uncertain CE4 submit remains owned and is handled
+                // by the normal completion/watchdog path instead.
+                if (!httTxOwned && mgmtRetryLength && mgmtRetryCount < 2) {
+                    mgmtRetryPending = true;
+                    mgmtRetryDueAbs = mach_absolute_time() + 250ULL * 1000000ULL;
+                    scheduleTxService(250);
+                }
+            }
             if (txQueueLock)
                 IOLockUnlock(txQueueLock);
         }
