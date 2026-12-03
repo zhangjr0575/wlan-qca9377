@@ -3166,14 +3166,18 @@ htcSubmitControlFrame(const UInt8 *request, UInt32 requestBytes,
     txDesc->flags   = 0;   // HTC 的 transfer_id 是 endpoint 0，不是 BMI 匿名元数据
     OSSynchronizeIO();
 
-    if (!ceSrcRings[kTxCE].syncForDevice())
+    // Descriptor memory has been modified. A failed ring sync does not prove
+    // the staged descriptor is invisible to the device, so quarantine CE0 now.
+    htcControlTxPoisoned = true;
+    if (!ceSrcRings[kTxCE].syncForDevice()) {
+        htcServiceStatus = "control-descriptor-sync-poisoned";
         return false;
+    }
 
     const UInt32 txBase = Ath10k::ceBaseAddress(kTxCE);
     const UInt32 rxBase = Ath10k::ceBaseAddress(kRxCE);
 
     // 从发布前开始熔断：门铃写入/回读失败时无法证明 target 是否已取得该 buffer。
-    htcControlTxPoisoned = true;
     UInt32 txWrite = 0xffffffffu;
     if (!regs.write32(txBase + Ath10k::kCESrcWriteIndex, txNext) ||
         !regs.read32(txBase + Ath10k::kCESrcWriteIndex, txWrite) || txWrite != txNext) {
