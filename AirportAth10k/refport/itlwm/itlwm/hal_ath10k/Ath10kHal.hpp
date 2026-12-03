@@ -607,6 +607,7 @@ public:
     UInt32 wmiTxSlot;                      // CE3 当前描述符槽位
     UInt32 wmiTxNext;                      // CE3 当前 doorbell 值
     bool   wmiTxOwned;                     // 已提交过命令（不确定时禁止重发）
+    bool   wmiTxPoisoned;                  // CE3 descriptor DMA sync ownership uncertain; reset required
     bool   wmiTxConsumed;                  // 最近一条命令已被 CE3 消费
     UInt32 wmiTxSrcWrite;                  // 最近一次 CE3 srcWriteIndex 快照
     UInt32 wmiTxSrcRead;                   // 最近一次 CE3 currentSrcRead 快照

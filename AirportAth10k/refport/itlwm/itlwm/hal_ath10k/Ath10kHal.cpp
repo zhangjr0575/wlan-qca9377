@@ -4002,6 +4002,11 @@ wmiSubmitCommand(UInt32 bytes, UInt32 &waitedMs)
     waitedMs = 0;
     wmiTxFail = "none";
 
+    if (wmiTxPoisoned) {
+        wmiTxFail = "ce3-tx-poisoned";
+        return false;
+    }
+
     if (!cePipesProgrammed || !wmiCreditsReady || wmiEndpoint == 0xff ||
         bytes < Ath10k::kHTCHeaderBytes || bytes > Ath10k::kWMICommandBufferBytes ||
         !wmiTxBuffer.allocated() || !ceSrcRings[kTxCE].allocated()) {
@@ -4117,7 +4122,11 @@ wmiSubmitCommand(UInt32 bytes, UInt32 &waitedMs)
     OSSynchronizeIO();
 
     if (!wmiTxBuffer.syncForDevice() || !ceSrcRings[kTxCE].syncForDevice()) {
-        wmiTxFail = "tx-sync";
+        // Descriptor contents were modified before synchronization. A failed DMA
+        // sync does not prove the device cannot observe a staged descriptor; never
+        // overwrite this CE3 slot again until target reset establishes a new boundary.
+        wmiTxPoisoned = true;
+        wmiTxFail = "tx-sync-poisoned";
         return false;
     }
 
@@ -9261,6 +9270,7 @@ publishHardwareProperties()
     }
 
     publishString(service, "ath10k-wmi-tx-fail", wmiTxFail ? wmiTxFail : "none");
+    publishNumber(service, "ath10k-wmi-tx-poisoned", wmiTxPoisoned ? 1 : 0);
     publishNumber(service, "ath10k-wmi-tx-src-write", wmiTxSrcWrite);
     publishNumber(service, "ath10k-wmi-tx-src-read", wmiTxSrcRead);
     publishHex32(service, "ath10k-fw-indicator", fwIndicator);
@@ -11614,6 +11624,7 @@ attach(IOPCIDevice *device)
     wmiTxSlot = wmiTxNext = 0xffffffffu;
     wmiTxOwned = false;
     wmiTxConsumed = false;
+    wmiTxPoisoned = false;
     wmiTxSrcWrite = wmiTxSrcRead = 0xffffffffu;
     wmiTxSrcWriteRaw = wmiTxSrcReadRaw = 0xffffffffu;
     ce3Resyncs = 0;
