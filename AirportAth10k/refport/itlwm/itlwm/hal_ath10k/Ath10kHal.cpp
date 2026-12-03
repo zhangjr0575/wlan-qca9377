@@ -11552,9 +11552,26 @@ runTxService()
     txWorkRunning = true;
     ++txServiceRuns;
 
+    // Read management ownership under the same lock used by completion and
+    // submit paths. The result is only a scheduling hint; critical transitions
+    // are revalidated again after acquiring the lock.
+    auto managementTxOwned = [this]() {
+        IOLockLock(txQueueLock);
+        const bool owned = httTxOwned;
+        IOLockUnlock(txQueueLock);
+        return owned;
+    };
+    auto managementRetryReady = [this]() {
+        IOLockLock(txQueueLock);
+        const bool ready = mgmtRetryPending && !httTxOwned &&
+                           mach_absolute_time() >= mgmtRetryDueAbs;
+        IOLockUnlock(txQueueLock);
+        return ready;
+    };
+
     // 1) 先补泵 CE1：完成事件可能只是因为在途时没人收（M1d48 之前的同步等待
     //    顺带承担了这件事，改成异步后必须由这里兜住）。
-    for (UInt32 i = 0; i < 2 && (httTxOwned || dataTxPending > 0); ++i) {
+    for (UInt32 i = 0; i < 2 && (managementTxOwned() || dataTxPending > 0); ++i) {
         bool gotEvent = false;
         if (!wmiPumpOnce(gotEvent))
             break;
@@ -11563,7 +11580,7 @@ runTxService()
     }
 
     // M1d95：关联响应丢失时的定向重发（scanTick 只置位，这里在 txCall 上发送）。
-    if (assocRetryWanted && !httTxOwned && assocRetryEnabled && !joinAssocVariants &&
+    if (assocRetryWanted && !managementTxOwned() && assocRetryEnabled && !joinAssocVariants &&
         ic.ic_state == IEEE80211_S_ASSOC && !assocRespSeen &&
         assocOriginalLength >= 28 &&
         assocOriginalLength <= sizeof(assocOriginalBuffer) &&
@@ -11594,7 +11611,7 @@ runTxService()
     // 2) 仅管理帧允许超时回收。数据帧的 Payload/Fragment/Command 在 HTT
     //    TX_COMPL 到达前必须保持不动，否则会覆盖固件仍在读取的 DMA 内容。
     bool managementStall = false;
-    if (httTxOwned) {
+    if (managementTxOwned()) {
         if (txQueueLock)
             IOLockLock(txQueueLock);
         if (httTxOwned) {
@@ -11637,8 +11654,7 @@ runTxService()
         goto txServiceDone;
 
     // 4) 到期重发（此时 CE4 已确认空闲）
-    if (mgmtRetryPending && !httTxOwned &&
-        mach_absolute_time() >= mgmtRetryDueAbs) {
+    if (managementRetryReady()) {
         if (txQueueLock && !IOLockTryLock(txQueueLock)) {
             scheduleTxService();
         } else {
