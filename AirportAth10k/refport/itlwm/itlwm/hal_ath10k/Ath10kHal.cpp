@@ -3496,8 +3496,10 @@ wmiEnsureRxArmed()
     // M1d119：wmiSubmitAndReclaim() 会在泵外调用本函数；CE2 描述符与
     // wmiRxBuffer 只能由泵 owner 修改。若别的线程正在泵，它已经负责 arm/
     // repost，这里直接返回 true，绝不再并发触碰同一个 IODMACommand。
-    if (!wmiPumpStateLock)
-        return wmiEnsureRxArmedLocked();
+    if (!wmiPumpStateLock) {
+        wmiEventStatus = "wmi-pump-lock-unavailable";
+        return false;
+    }
     if (wmiRxPoisoned)
         return false;
     if (!wmiPumpEnter()) {
@@ -3671,8 +3673,10 @@ sampleFirmwareIndicator()
 bool Ath10kHal::
 wmiPumpEnter()
 {
-    if (!wmiPumpStateLock)
-        return true;
+    if (!wmiPumpStateLock) {
+        wmiEventStatus = "wmi-pump-lock-unavailable";
+        return false;
+    }
     const UInt64 self = reinterpret_cast<UInt64>(current_thread());
     IOSimpleLockLock(wmiPumpStateLock);
     const bool entered = Ath10k::pumpGateEnter(wmiPumpGate, self);
@@ -3703,6 +3707,10 @@ wmiPumpOnce(bool &gotEvent)
     gotEvent = false;
     if (shuttingDown)
         return false;
+    if (!wmiPumpStateLock) {
+        wmiEventStatus = "wmi-pump-lock-unavailable";
+        return false;
+    }
     if (!wmiPumpEnter()) {
         ++wmiPumpBusySkips;
         return true;
