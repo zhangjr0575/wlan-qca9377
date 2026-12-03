@@ -2861,10 +2861,8 @@ armRuntimeRx()
     desc->address = static_cast<UInt32>(htcCtrlRxBuffer.dmaAddress());
     OSSynchronizeIO();
 
-    if (!ceDstRings[kRxCE].syncForDevice()) {
-        wmiRxPoisoned = true;
+    if (!ceDstRings[kRxCE].syncForDevice())
         return false;
-    }
 
     const UInt32 doorbell = Ath10k::ceBaseAddress(kRxCE) + Ath10k::kCEDstWriteIndex;
     UInt32 readback = 0xffffffffu;
@@ -3403,8 +3401,10 @@ armWmiRx()
     desc->address = static_cast<UInt32>(wmiRxBuffer.dmaAddress());
     OSSynchronizeIO();
 
-    if (!ceDstRings[kRxCE].syncForDevice())
+    if (!ceDstRings[kRxCE].syncForDevice()) {
+        wmiRxPoisoned = true;
         return false;
+    }
 
     const UInt32 doorbell = Ath10k::ceBaseAddress(kRxCE) + Ath10k::kCEDstWriteIndex;
     UInt32 readback = 0xffffffffu;
