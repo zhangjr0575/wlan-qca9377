@@ -3604,7 +3604,7 @@ htcSendControlFrame(const UInt8 *frame, UInt32 bytes)
         }
         if (waited >= Ath10k::kHTCServiceTimeoutMs) {
             htcServiceStatus = "control-tx-timeout-poisoned";
-            IOLog("Ath10kHal: HTC TX-only TIMEOUT src=%u next=%u\\n", srcRead, next);
+            IOLog("Ath10kHal: HTC TX-only TIMEOUT src=%u next=%u\n", srcRead, next);
             return false;
         }
         IOSleep(Ath10k::kHTCServicePollMs);
