@@ -10034,8 +10034,11 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
         return false;
     }
 
-    httTxIdCurrent = Ath10k::nextTxId(httTxId);      // 模 1056，策略层已测
-    httTxId = httTxIdCurrent;
+    httTxIdCurrent = allocateTxIdLocked();
+    if (httTxIdCurrent == 0xffffu) {
+        ++mgmtTxFailed;
+        return false;
+    }
     httTxComplete = false;
     httTxStatus = 0;
     httTxOwned = true;
@@ -10280,6 +10283,24 @@ serviceDataQueueLocked()
         stashMbuf(scanned[i]);
 }
 
+UInt16 Ath10kHal::
+allocateTxIdLocked()
+{
+    // HTT TX IDs are shared by management and data frames. A completion
+    // carries only the ID, so never reuse an ID while any host slot owns it.
+    for (UInt32 attempt = 0; attempt < Ath10k::kTxIdModulus; ++attempt) {
+        const UInt16 candidate = Ath10k::nextTxId(httTxId);
+        httTxId = candidate;
+        bool inUse = httTxOwned && httTxIdCurrent == candidate;
+        for (UInt32 i = 0; i < kDataTxSlots && !inUse; ++i)
+            inUse = dataTxSlots[i].owned && dataTxSlots[i].id == candidate;
+        if (!inUse)
+            return candidate;
+    }
+    joinStatus = "htt-tx-id-space-exhausted";
+    return 0xffffu; // outside the firmware's 0..1055 ID range
+}
+
 bool Ath10kHal::
 submitDataFrame(const UInt8 *frame, UInt32 length)
 {
@@ -10327,7 +10348,11 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     Ath10k::htcWriteLE32(frag, static_cast<UInt32>(buffers.payload.dmaAddress()));
     Ath10k::htcWriteLE32(frag + 4, length);
 
-    const UInt16 txId = Ath10k::nextTxId(httTxId);
+    const UInt16 txId = allocateTxIdLocked();
+    if (txId == 0xffffu) {
+        ++dataTxFailed;
+        return false;
+    }
     const bool secured = portAuthorized && keyPairInstalled > 0;
     const bool eapol = length >= 14 && frame[12] == 0x88 && frame[13] == 0x8e;
     UInt8 dataTid = (portAuthorized && negotiatedWmmValid)

@@ -303,6 +303,8 @@ private:
     void serviceDataQueue();
     void serviceDataQueueLocked();
     bool submitDataFrame(const UInt8 *frame, UInt32 length);
+    // Caller must hold txQueueLock; IDs are shared by management and data TX.
+    UInt16 allocateTxIdLocked();
     // M1-d3：数据面接收（HTT RX 环）
     void serviceHttRxIndication(const UInt8 *f, UInt32 bytes);
     void serviceOneRxMpdu(UInt32 status);
