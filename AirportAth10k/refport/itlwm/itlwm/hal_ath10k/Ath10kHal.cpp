@@ -7210,8 +7210,21 @@ applyApRsnCiphers()
 bool Ath10kHal::
 cleanupPreviousConnection()
 {
+    // TX completion is the ownership boundary for the per-slot payload,
+    // fragment and command DMA buffers. VDEV/peer teardown alone does not
+    // authorize the host to erase an outstanding HTT TX slot.
+    if (!txQueueLock) {
+        joinStatus = "tx-queue-lock-unavailable";
+        return false;
+    }
+    IOLockLock(txQueueLock);
+    bool dataTxStillOwned = false;
+    for (UInt32 i = 0; i < kDataTxSlots; ++i)
+        dataTxStillOwned = dataTxStillOwned || dataTxSlots[i].owned;
+    IOLockUnlock(txQueueLock);
+
     if (!vdevStartIssued && !vdevStarted && !peerCreateIssued &&
-        !peerCreated && !peerCacheUsed && !peerMapped)
+        !peerCreated && !peerCacheUsed && !peerMapped && !dataTxStillOwned)
         return true;
     if (!wmiTxBuffer.allocated() || !wmiEndpoint || wmiEndpoint == 0xff)
         return false;
@@ -7268,17 +7281,26 @@ cleanupPreviousConnection()
         }
     }
     if (ok) {
-        joinStage = 0;
-        if (txQueueLock)
-            IOLockLock(txQueueLock);
+        IOLockLock(txQueueLock);
+        dataTxStillOwned = false;
         for (UInt32 i = 0; i < kDataTxSlots; ++i)
-            dataTxSlots[i] = DataTxSlot{};
-        dataTxPending = 0;
-        dataTxStallLogged = false;
-        dataTxRecoveryRequested = false;
-        if (txQueueLock)
-            IOLockUnlock(txQueueLock);
+            dataTxStillOwned = dataTxStillOwned || dataTxSlots[i].owned;
+        if (dataTxStillOwned) {
+            ok = false;
+            joinStatus = "data-tx-dma-still-owned";
+            IOLog("Ath10kHal: VDEV teardown complete but HTT TX completion is pending; retain DMA slots\n");
+        } else {
+            joinStage = 0;
+            for (UInt32 i = 0; i < kDataTxSlots; ++i)
+                dataTxSlots[i] = DataTxSlot{};
+            dataTxPending = 0;
+            dataTxStallLogged = false;
+            dataTxRecoveryRequested = false;
+        }
+        IOLockUnlock(txQueueLock);
     }
+    if (!ok)
+        return false;
     // 每连接状态必须复位，不能只用 attach 时的初值；否则第二次连接
     // 会在新 PTK 前就置 0x42、跳过 PEER_AUTHORIZE(1)、EAPOL 优先失效。
     portAuthorized = false;
@@ -7301,8 +7323,10 @@ runJoinPrepareLocked()
         // 参考实现：新连接前先删除上一轮 peer/vdev，避免残留状态。
         if (vdevStartIssued || vdevStarted || peerCreateIssued ||
             peerCreated || peerCacheUsed || peerMapped) {
-            if (!cleanupPreviousConnection())
-                IOLog("Ath10kHal: 上一轮 PEER/VDEV 清理未完全成功\n");
+            if (!cleanupPreviousConnection()) {
+                IOLog("Ath10kHal: 上一轮 PEER/VDEV 或 TX DMA 清理未完成，取消新连接准备\n");
+                return false;
+            }
         }
         // 新的连接尝试：只重置“关联重试”状态，不清上一轮的取证。
         assocTxCount = 0;
