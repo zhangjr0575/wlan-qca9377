@@ -3525,6 +3525,12 @@ htcSendControlFrame(const UInt8 *frame, UInt32 bytes)
 {
     static constexpr UInt32 kTxCE = Ath10k::kBMICENumToTarget;
 
+    // This one-way SETUP_COMPLETE path shares CE0 and its DMA buffer with
+    // htcSubmitControlFrame(). It must obey the same single-owner poison gate.
+    if (htcControlTxPoisoned) {
+        htcServiceStatus = "control-tx-poisoned";
+        return false;
+    }
     if (!frame || bytes < Ath10k::kHTCHeaderBytes ||
         bytes > Ath10k::kHTCControlMaxBytes || !cePipesProgrammed)
         return false;
@@ -3561,35 +3567,50 @@ htcSendControlFrame(const UInt8 *frame, UInt32 bytes)
     desc->flags   = 0;
     OSSynchronizeIO();
 
-    if (!ceSrcRings[kTxCE].syncForDevice())
+    // Descriptor memory has been modified. A failed ring sync does not prove
+    // the staged descriptor is invisible to the device, so quarantine CE0.
+    htcControlTxPoisoned = true;
+    if (!ceSrcRings[kTxCE].syncForDevice()) {
+        htcServiceStatus = "control-descriptor-sync-poisoned";
         return false;
+    }
 
     const UInt32 base = Ath10k::ceBaseAddress(kTxCE);
     UInt32 write = 0xffffffffu;
     if (!regs.write32(base + Ath10k::kCESrcWriteIndex, next) ||
-        !regs.read32(base + Ath10k::kCESrcWriteIndex, write) || write != next)
+        !regs.read32(base + Ath10k::kCESrcWriteIndex, write) || write != next) {
+        htcServiceStatus = "control-doorbell-poisoned";
         return false;
+    }
 
     ++htcCtrlTxCount;
 
-    // 只等 CE0 消费完，不等响应（事件会从 CE2 来）
+    // 只等 CE0 消费完，不等响应（事件会从 CE2 来）。
+    // Only an in-range consumer index matching this exact next slot releases
+    // the buffer for reuse; read errors, sentinels and timeout retain poison.
     UInt32 waited = 0;
     for (;;) {
         OSSynchronizeIO();
         UInt32 srcRead = 0xffffffffu;
-        if (!regs.read32(base + Ath10k::kCECurrentSrcRead, srcRead))
+        if (!regs.read32(base + Ath10k::kCECurrentSrcRead, srcRead) ||
+            srcRead == 0xffffffffu || srcRead == 0xdeadbeefu ||
+            srcRead >= entries) {
+            htcServiceStatus = "control-consumer-index-invalid";
             return false;
-        if ((srcRead & (entries - 1u)) == next)
+        }
+        if (srcRead == next) {
+            htcControlTxPoisoned = false;
             return true;
+        }
         if (waited >= Ath10k::kHTCServiceTimeoutMs) {
-            IOLog("Ath10kHal: HTC TX-only TIMEOUT src=%u next=%u\n", srcRead, next);
+            htcServiceStatus = "control-tx-timeout-poisoned";
+            IOLog("Ath10kHal: HTC TX-only TIMEOUT src=%u next=%u\\n", srcRead, next);
             return false;
         }
         IOSleep(Ath10k::kHTCServicePollMs);
         waited += Ath10k::kHTCServicePollMs;
     }
 }
-
 // 读并发布 FW_INDICATOR。EVENT_PENDING 置位表示固件已崩溃/断言。
 bool Ath10kHal::
 sampleFirmwareIndicator()
