@@ -7322,7 +7322,7 @@ runJoinPrepareLocked()
     if (joinStage == 0) {
         // 参考实现：新连接前先删除上一轮 peer/vdev，避免残留状态。
         if (vdevStartIssued || vdevStarted || peerCreateIssued ||
-            peerCreated || peerCacheUsed || peerMapped) {
+            peerCreated || peerCacheUsed || peerMapped || dataTxPending > 0) {
             if (!cleanupPreviousConnection()) {
                 IOLog("Ath10kHal: 上一轮 PEER/VDEV 或 TX DMA 清理未完成，取消新连接准备\n");
                 return false;
