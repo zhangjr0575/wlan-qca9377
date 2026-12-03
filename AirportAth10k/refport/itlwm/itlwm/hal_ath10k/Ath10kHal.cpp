@@ -9996,6 +9996,13 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
 {
     if (!joinEnabled || !httEndpoint || httEndpoint == 0xff)
         return false;
+    // Every caller holds txQueueLock. Recheck ownership at the final submit
+    // boundary so a stale worker-side precheck cannot replace an active frame.
+    if (httTxOwned) {
+        ++mgmtTxDeferred;
+        joinStatus = "mgmt-tx-busy";
+        return false;
+    }
     if (!frame || length < 24 || length > kMgmtTxBufferBytes ||
         !txFrameBuffer.allocated() || length > txFrameBuffer.length()) {
         ++mgmtTxFailed;
@@ -11564,15 +11571,21 @@ runTxService()
         if (txQueueLock && !IOLockTryLock(txQueueLock)) {
             scheduleTxService();
         } else {
-            assocRetryWanted = false;
-            auto *w = static_cast<UInt8 *>(txFrameBuffer.virtualAddress());
-            bcopy(assocOriginalBuffer, w, assocOriginalLength);
-            assocLastTxTick = scanTickCount;
-            ++assocTxCount;
-            IOLog("Ath10kHal: 关联请求定向重发 #%u len=%u\n",
-                  assocTxCount, assocOriginalLength);
-            (void)submitMgmtFrameOnce(
-                static_cast<const UInt8 *>(w), assocOriginalLength, true);
+            // The outer predicate is only a hint; another TX entry may have
+            // acquired the lock and submitted a frame before this worker did.
+            if (httTxOwned) {
+                scheduleTxService();
+            } else {
+                assocRetryWanted = false;
+                auto *w = static_cast<UInt8 *>(txFrameBuffer.virtualAddress());
+                bcopy(assocOriginalBuffer, w, assocOriginalLength);
+                assocLastTxTick = scanTickCount;
+                ++assocTxCount;
+                IOLog("Ath10kHal: 关联请求定向重发 #%u len=%u\n",
+                      assocTxCount, assocOriginalLength);
+                (void)submitMgmtFrameOnce(
+                    static_cast<const UInt8 *>(w), assocOriginalLength, true);
+            }
             if (txQueueLock)
                 IOLockUnlock(txQueueLock);
         }
@@ -11629,22 +11642,29 @@ runTxService()
         if (txQueueLock && !IOLockTryLock(txQueueLock)) {
             scheduleTxService();
         } else {
-            mgmtRetryPending = false;
-            ++mgmtRetryCount;
-            ++mgmtTxAsyncRetries;
-            ++mgmtRetryDeferred;
-            if (submitMgmtFrameOnce(mgmtRetryBuffer, mgmtRetryLength, true)) {
-                ++mgmtTxRetries;
-            } else {
-                mgmtTxFailReason = "retry-submit";
-                // A definite pre-submit failure leaves no firmware ownership.
-                // Keep the cached frame and retry within the same two-attempt
-                // budget; an uncertain CE4 submit remains owned and is handled
-                // by the normal completion/watchdog path instead.
-                if (!httTxOwned && mgmtRetryLength && mgmtRetryCount < 2) {
-                    mgmtRetryPending = true;
-                    mgmtRetryDueAbs = mach_absolute_time() + 250ULL * 1000000ULL;
-                    scheduleTxService(250);
+            // Revalidate after acquiring txQueueLock. A management frame may
+            // have been submitted after the outer, lock-free predicate.
+            if (httTxOwned) {
+                scheduleTxService();
+            } else if (mgmtRetryPending &&
+                       mach_absolute_time() >= mgmtRetryDueAbs) {
+                mgmtRetryPending = false;
+                ++mgmtRetryCount;
+                ++mgmtTxAsyncRetries;
+                ++mgmtRetryDeferred;
+                if (submitMgmtFrameOnce(mgmtRetryBuffer, mgmtRetryLength, true)) {
+                    ++mgmtTxRetries;
+                } else {
+                    mgmtTxFailReason = "retry-submit";
+                    // A definite pre-submit failure leaves no firmware ownership.
+                    // Keep the cached frame and retry within the same two-attempt
+                    // budget; an uncertain CE4 submit remains owned and is handled
+                    // by the normal completion/watchdog path instead.
+                    if (!httTxOwned && mgmtRetryLength && mgmtRetryCount < 2) {
+                        mgmtRetryPending = true;
+                        mgmtRetryDueAbs = mach_absolute_time() + 250ULL * 1000000ULL;
+                        scheduleTxService(250);
+                    }
                 }
             }
             if (txQueueLock)
