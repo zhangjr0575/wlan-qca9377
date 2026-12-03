@@ -11209,7 +11209,10 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
             IOLockLock(txQueueLock);
         const UInt32 id = Ath10k::wmiReadLE32(f + 12);
         ++httTxCompletionSeen;
-        if (!Ath10k::txCompletionMatches(txSlot(), static_cast<UInt16>(id))) {
+        // The wire field is wider than the firmware's 0..1055 TX-ID space.
+        // Never truncate malformed high bits into a valid outstanding ID.
+        if (id >= Ath10k::kTxIdModulus ||
+            !Ath10k::txCompletionMatches(txSlot(), static_cast<UInt16>(id))) {
             ++httTxCompletionMismatch;
             if (txQueueLock)
                 IOLockUnlock(txQueueLock);
@@ -11307,6 +11310,10 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
         const UInt32 status = f[9] & 0x7;
         for (UInt32 i = 0; i < count; ++i) {
             const UInt16 id = Ath10k::htcReadLE16(f + 12 + 2 * i);
+            if (id >= Ath10k::kTxIdModulus) {
+                ++httTxCompletionMismatch;
+                continue;
+            }
             bool matched = false;
             for (UInt32 slotIndex = 0; slotIndex < kDataTxSlots; ++slotIndex) {
                 DataTxSlot &slot = dataTxSlots[slotIndex];
