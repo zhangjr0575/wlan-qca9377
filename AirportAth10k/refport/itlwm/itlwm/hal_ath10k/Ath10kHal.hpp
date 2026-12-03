@@ -562,7 +562,7 @@ public:
     UInt32 wmiRxSlot;                      // WMI 接收描述符槽位
     UInt32 wmiRxNext;                      // WMI 接收 doorbell 值
     bool   wmiRxArmed;                     // CE2 描述符当前是否为已挂状态
-    bool   wmiRxPoisoned;                  // CE2 RX descriptor/host-buffer ownership uncertain
+    volatile bool wmiRxPoisoned;           // CE2 RX descriptor/host-buffer ownership uncertain
     UInt32 wmiRxBytes;                     // 本次收到的字节数
     UInt32 wmiEventId;                     // 最近一条事件 ID
     UInt32 wmiWaitMs;                      // 等待耗时

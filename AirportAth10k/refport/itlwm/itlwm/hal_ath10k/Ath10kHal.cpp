@@ -3494,9 +3494,14 @@ wmiEnsureRxArmed()
     // repost，这里直接返回 true，绝不再并发触碰同一个 IODMACommand。
     if (!wmiPumpStateLock)
         return wmiEnsureRxArmedLocked();
+    if (wmiRxPoisoned)
+        return false;
     if (!wmiPumpEnter()) {
         ++wmiPumpBusySkips;
-        return true;
+        // The active owner may have discovered an RX ownership failure just
+        // before releasing the gate. Recheck the poison latch before allowing
+        // a new WMI command to rely on the receive path.
+        return !wmiRxPoisoned;
     }
     const bool ok = wmiEnsureRxArmedLocked();
     wmiPumpExit();
@@ -4923,8 +4928,8 @@ runHTTRxSetup()
 bool Ath10kHal::
 wmiSubmitAndReclaim(UInt32 bytes, UInt32 reclaimTimeoutMs)
 {
-    if (!wmiEnsureRxArmed()) {
-        wmiTxFail = "rx-arm";
+    if (wmiRxPoisoned || !wmiEnsureRxArmed()) {
+        wmiTxFail = wmiRxPoisoned ? "ce2-rx-poisoned" : "rx-arm";
         return false;
     }
 
