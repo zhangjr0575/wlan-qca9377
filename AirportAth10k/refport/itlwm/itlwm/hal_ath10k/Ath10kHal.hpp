@@ -1144,7 +1144,8 @@ public:
     // 唯一在途槽的争用。ce4Submit 内部有 IOSleep 等待，不能用自旋锁。
     // 只用 try-lock，绝不阻塞持锁者以外的线程。
     IOLock *txQueueLock;
-    bool connectionCleanupActive;       // blocks runtime HTT TX during VDEV/peer teardown
+    bool connectionCleanupActive;       // serializes the cleanup operation itself
+    bool connectionCleanupBlocked;      // keeps runtime HTT TX stopped after partial teardown
     UInt32 txQueueLockSkips;                 // try-lock 失败转 txCall 补泵的次数
     UInt32 httTxCompletionSeen;             // 收到的 0x0e/0x07 完成事件总数
     UInt32 httTxCompletionMismatch;         // 完成事件与在途 id 不匹配的次数

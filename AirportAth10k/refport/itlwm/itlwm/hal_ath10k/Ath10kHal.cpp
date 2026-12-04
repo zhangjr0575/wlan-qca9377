@@ -7247,12 +7247,15 @@ cleanupPreviousConnection()
     // and its final submit boundaries use this same lock, so no new HTT TX can
     // race VDEV_DOWN/PEER_DELETE/VDEV_STOP after this point.
     connectionCleanupActive = true;
+    connectionCleanupBlocked = true;
     IOLockUnlock(txQueueLock);
 
     auto finishCleanup = [this](bool result) {
         if (txQueueLock) {
             IOLockLock(txQueueLock);
             connectionCleanupActive = false;
+            if (result)
+                connectionCleanupBlocked = false;
             IOLockUnlock(txQueueLock);
         }
         return result;
@@ -9931,7 +9934,7 @@ serviceMgmtQueueLocked()
 {
     if (!joinEnabled || shuttingDown || !attached)
         return;
-    if (connectionCleanupActive)
+    if (connectionCleanupActive || connectionCleanupBlocked)
         return;
     serviceTxWatchdog();
     // A failed completion owns the retry image until its retry is submitted
@@ -10030,7 +10033,7 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
         return false;
     // Every caller holds txQueueLock. Recheck ownership at the final submit
     // boundary so a stale worker-side precheck cannot replace an active frame.
-    if (connectionCleanupActive) {
+    if (connectionCleanupActive || connectionCleanupBlocked) {
         ++mgmtTxDeferred;
         joinStatus = "connection-cleanup-active";
         return false;
@@ -10235,7 +10238,7 @@ serviceDataQueue()
 void Ath10kHal::
 serviceDataQueueLocked()
 {
-    if (!joinEnabled || shuttingDown || !attached || connectionCleanupActive)
+    if (!joinEnabled || shuttingDown || !attached || connectionCleanupActive || connectionCleanupBlocked)
         return;
     serviceTxWatchdog();
     if (httTxOwned || dataTxPending >= kDataTxSlots) {
@@ -10405,7 +10408,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     if (!joinEnabled || !httEndpoint || httEndpoint == 0xff || !frame ||
         length < 14 || length > kMgmtTxBufferBytes)
         return false;
-    if (connectionCleanupActive) {
+    if (connectionCleanupActive || connectionCleanupBlocked) {
         ++dataTxDeferred;
         joinStatus = "connection-cleanup-active";
         return false;
@@ -12021,6 +12024,7 @@ attach(IOPCIDevice *device)
         txQueueLock = IOLockAlloc();
     txQueueLockSkips = 0;
     connectionCleanupActive = false;
+    connectionCleanupBlocked = false;
     if (!stateQueueLock)
         stateQueueLock = IOSimpleLockAlloc();
     if (!wmiPumpStateLock)
