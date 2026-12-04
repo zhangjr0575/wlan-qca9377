@@ -6653,38 +6653,13 @@ scheduleJoinWork()
         IOSimpleLockUnlock(stateQueueLock);
         return;
     }
-    if (joinWorkCall) {
-        thread_call_enter(joinWorkCall);
+    if (!joinWorkCall) {
         IOSimpleLockUnlock(stateQueueLock);
-        return;
-    }
-    IOSimpleLockUnlock(stateQueueLock);
-
-    thread_call_t candidate = thread_call_allocate_with_options(
-        joinWorkEntry, this, THREAD_CALL_PRIORITY_USER, THREAD_CALL_OPTIONS_ONCE);
-    if (!candidate) {
         joinStatus = "join-worker-unavailable";
         return;
     }
-
-    bool scheduled = false;
-    IOSimpleLockLock(stateQueueLock);
-    if (!shuttingDown) {
-        if (!joinWorkCall) {
-            joinWorkCall = candidate;
-            candidate = nullptr;
-        }
-        if (joinWorkCall) {
-            thread_call_enter(joinWorkCall);
-            scheduled = true;
-        }
-    }
+    thread_call_enter(joinWorkCall);
     IOSimpleLockUnlock(stateQueueLock);
-
-    if (candidate)
-        thread_call_free(candidate);
-    if (!scheduled && !shuttingDown)
-        joinStatus = "join-worker-unavailable";
 }
 
 // Detach removes the handle under the same lock used by scheduleJoinWork(),
@@ -11632,37 +11607,13 @@ startRxPump()
         IOSimpleLockUnlock(stateQueueLock);
         return;
     }
-    if (rxCall) {
-        thread_call_enter(rxCall);
+    if (!rxCall) {
         IOSimpleLockUnlock(stateQueueLock);
-        return;
-    }
-    IOSimpleLockUnlock(stateQueueLock);
-
-    thread_call_t candidate = thread_call_allocate_with_options(
-        rxPumpEntry, this, THREAD_CALL_PRIORITY_USER, THREAD_CALL_OPTIONS_ONCE);
-    if (!candidate) {
         joinStatus = "rx-pump-thread-unavailable";
         return;
     }
-
-    IOSimpleLockLock(stateQueueLock);
-    if (!shuttingDown && attached && joinEnabled) {
-        if (rxPumpRunning) {
-            rxPumpRestartPending = true;
-        } else {
-            if (!rxCall) {
-                rxCall = candidate;
-                candidate = nullptr;
-            }
-            if (rxCall)
-                thread_call_enter(rxCall);
-        }
-    }
+    thread_call_enter(rxCall);
     IOSimpleLockUnlock(stateQueueLock);
-
-    if (candidate)
-        thread_call_free(candidate);
 }
 
 bool Ath10kHal::
@@ -12218,9 +12169,18 @@ attach(IOPCIDevice *device)
     if (!wmiPumpStateLock)
         wmiPumpStateLock = IOSimpleLockAlloc();
     pendingStates.clear();
+    joinWorkCall = nullptr;
+    joinWorkRunning = false;
     joinWorkRuns = 0;
     joinCompleteSkips = 0;
     joinStateDrops = 0;
+    // Preallocate the single ONCE join worker before attach publishes the
+    // interface. Runtime producers only enter this stable handle; they never
+    // allocate a candidate that could outlive detach's scheduling lock.
+    joinWorkCall = thread_call_allocate_with_options(
+        joinWorkEntry, this, THREAD_CALL_PRIORITY_USER, THREAD_CALL_OPTIONS_ONCE);
+    if (!joinWorkCall)
+        IOLog("Ath10kHal: JOIN worker thread_call allocation failed\n");
     // TX 超时恢复用的 thread_call（对齐 itlwm：watchdog 里不做重活）
     if (!txCall) {
         txCall = thread_call_allocate_with_options(txServiceEntry, this,
@@ -12499,7 +12459,10 @@ attach(IOPCIDevice *device)
     joinTriggerCount = 0;
     macReconfigAcks = 0;
     macReconfigNextTick = 0;
-    rxCall = nullptr;
+    rxCall = thread_call_allocate_with_options(
+        rxPumpEntry, this, THREAD_CALL_PRIORITY_USER, THREAD_CALL_OPTIONS_ONCE);
+    if (!rxCall)
+        IOLog("Ath10kHal: RX pump thread_call allocation failed\n");
     rxPumpEvents = rxPumpErrors = 0;
 
     bringUpCall = nullptr;
