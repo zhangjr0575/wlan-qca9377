@@ -51,11 +51,17 @@ void testRxPaddrHeader() {
     CHECK(!Ath10k::parseRXPaddrHeader(frame, 15, header));
 
     // Count is LE16 at bytes 14..15; offload / fragment are info byte 9 bits 5 / 6.
+    frame[9] = 0x03; // TID 3
+    frame[10] = 0x34; frame[11] = 0x12; // peer ID 0x1234
+    frame[12] = 7; // vdev ID
     frame[14] = 2;
     frame[15] = 0;
     CHECK(!Ath10k::parseRXPaddrHeader(frame, sizeof(frame) - 1, header));
     CHECK(Ath10k::parseRXPaddrHeader(frame, sizeof(frame), header));
     CHECK_EQ(header.count, 2u);
+    CHECK_EQ(header.peerId, 0x1234u);
+    CHECK_EQ(header.vdevId, 7u);
+    CHECK_EQ(header.tid, 3u);
     CHECK(!header.fragment);
 
     frame[9] = 0x40;
@@ -169,7 +175,8 @@ void testRxAMSDUGroup() {
     CHECK_EQ(group.member(0)->decapFormat, 1u);
     group.clear();
 
-    // FIRST and LAST may arrive in different PADDR indications.
+    // FIRST, middle and LAST are appended in-order; the production worker
+    // additionally enforces the final-entry marker on each PADDR indication.
     CHECK(group.append(1, 100, 1, true, false) == Result::Pending);
     CHECK(group.append(2, 80, 1, false, false) == Result::Pending);
     CHECK(group.append(3, 60, 1, false, true) == Result::Complete);
@@ -397,6 +404,12 @@ void testRxOwnership() {
     CHECK(ordered.peek(head));
     CHECK_EQ(head.id, 1u);
     CHECK(!ordered.commitHead(orderedBatch[1])); // cannot skip the head
+    Ath10k::RXPendingBuffer wrongContext = orderedBatch[0];
+    wrongContext.peerId = 9;
+    CHECK(!ordered.commitHead(wrongContext));
+    Ath10k::RXPendingBuffer wrongBoundary = orderedBatch[0];
+    wrongBoundary.lastInIndication = true;
+    CHECK(!ordered.commitHead(wrongBoundary));
     CHECK_EQ(ordered.count(), 3u);
     CHECK(ordered.peek(head)); // a pending head remains observable
     CHECK_EQ(head.id, 1u);

@@ -311,8 +311,14 @@ private:
     void serviceOneRxMpdu(UInt32 status);
     // M1-d3：固件实际用的是 explicit paddr 模式（HTT 0x12），按地址 id 投递
     void serviceHttRxPaddr(const UInt8 *f, UInt32 bytes);
-    bool serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength);
-    
+    bool serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength,
+                           UInt16 peerId, UInt8 vdevId, UInt8 tid,
+                           bool lastInIndication);
+    bool recycleRxPaddrBuffer(UInt32 id);
+    void dropRxAmsduMembers(const Ath10k::RXAMSDUMember *members, UInt32 count);
+    void discardPendingRxAmsduGroup();
+    UInt32 deliverRxEthernetAmsduGroup();
+
     void retryPendingRxPaddr();
     bool deliverRx80211Frame(const UInt8 *frame, UInt32 length);
     bool deliverRxEthernetFrame(const UInt8 *frame, UInt32 length);
@@ -744,6 +750,12 @@ public:
     UInt32 rxPaddrRawDrops, rxPaddrSnapLlcDrops; // unsupported PADDR decap formats
     UInt32 rxPaddrNonStandaloneDrops; // A-MSDU members not yet reassembled
     UInt32 rxPaddrRecycleFailures, rxPaddrPoolSyncFailures;
+    static constexpr UInt32 kRxAmsduMaxMembers = 64;
+    Ath10k::RXAMSDUGroup<kRxAmsduMaxMembers> rxAmsduGroup;
+    UInt16 rxAmsduPeerId;
+    UInt8 rxAmsduVdevId, rxAmsduTid;
+    UInt32 rxAmsduGroupsStarted, rxAmsduGroupsCompleted;
+    UInt32 rxAmsduGroupsDropped, rxAmsduMembersDelivered;
     UInt32 rxPaddrPendingRetries, rxPaddrPendingDrops, rxPaddrPendingHigh;
     UInt32 lastScanRoundEndTick;           // 上一轮扫描结束时的 tick
     UInt32 fastScanCompletions;            // 用现有结果直接完成的请求数（诊断）

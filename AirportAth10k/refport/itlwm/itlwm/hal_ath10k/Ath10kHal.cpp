@@ -8380,6 +8380,11 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-peer-unmap-timeouts", peerUnmapTimeoutCount);
     publishNumber(service, "ath10k-peer-delete-awaiting-unmap",
                   peerDeletePending ? 1 : 0);
+    publishNumber(service, "ath10k-rx-amsdu-groups-started", rxAmsduGroupsStarted);
+    publishNumber(service, "ath10k-rx-amsdu-groups-completed", rxAmsduGroupsCompleted);
+    publishNumber(service, "ath10k-rx-amsdu-groups-dropped", rxAmsduGroupsDropped);
+    publishNumber(service, "ath10k-rx-amsdu-members-delivered", rxAmsduMembersDelivered);
+    publishNumber(service, "ath10k-rx-amsdu-pending-members", rxAmsduGroup.count());
     publishNumber(service, "ath10k-peerassoc-prepare", joinPeerAssocPrepare ? 1 : 0);
     publishNumber(service, "ath10k-auth-frame-count", authFrameCount);
     publishNumber(service, "ath10k-auth-frame-len", authFrameLen);
@@ -10906,6 +10911,9 @@ repostHttRxRing()
             break;
         }
         rxPaddrOrdered.clear();
+        rxAmsduGroup.clear();
+        rxAmsduPeerId = 0xffff;
+        rxAmsduVdevId = rxAmsduTid = 0xff;
         httRxOwnership.resetFirmwarePosted();
         ++rxRingReposts;
         IOLog("Ath10kHal: HTT RX ring reposted after vdev start (#%u)\n", rxRingReposts);
@@ -10971,7 +10979,9 @@ retryPendingRxPaddr()
     Ath10k::RXPendingBuffer item{};
     while (rxPaddrOrdered.peek(item)) {
         ++rxPaddrPendingRetries;
-        if (!serviceOneRxPaddr(item.id, item.status, item.msduLength))
+        if (!serviceOneRxPaddr(item.id, item.status, item.msduLength,
+                               item.peerId, item.vdevId, item.tid,
+                               item.lastInIndication))
             break; // not-DONE/uncertain head blocks every later entry
         if (!rxPaddrOrdered.commitHead(item)) {
             ++rxPaddrOwnershipErrors;
@@ -11031,7 +11041,9 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
         ids[n] = static_cast<UInt16>(id);
         const UInt8 status = Ath10k::rxPaddrEntryDiscarded(
             indication.offload, entry.firmwareDescriptor) ? 8u : 1u;
-        work[n] = {static_cast<UInt16>(id), status, entry.msduLength};
+        work[n] = {static_cast<UInt16>(id), status, entry.msduLength,
+                   indication.peerId, indication.vdevId, indication.tid,
+                   n + 1u == count};
     }
 
     // Preflight the complete ordered batch before changing ownership. If
@@ -11070,136 +11082,367 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
     retryPendingRxPaddr();
 }
 
+
 bool Ath10kHal::
-serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength)
+recycleRxPaddrBuffer(UInt32 id)
 {
-    // Each PADDR entry is an MSDU descriptor, not necessarily a whole MPDU.
-    // rxPaddrMsdus is accounted at indication admission, not on worker retries.
+    if (!rxRecycleEnabled)
+        return true;
+    if (!httRxRing.allocated() || !httRxIndex.allocated() ||
+        !httRxOwnership.isHostOwned(id)) {
+        ++rxPaddrRecycleFailures;
+        return false;
+    }
+
+    const UInt32 mask = Ath10k::kHTTRingEntries - 1u;
+    auto *ring = static_cast<UInt8 *>(httRxRing.virtualAddress());
+    const UInt32 writeSlot = httRxWriteIdx & mask;
+    const UInt32 nextWrite = (httRxWriteIdx + 1u) & mask;
+    Ath10k::htcWriteLE32(ring + 4 * writeSlot,
+        static_cast<UInt32>(httRxPool.dmaAddress() +
+                            static_cast<UInt64>(id) * Ath10k::kHTTRxBufferBytes));
+    if (httRxIds)
+        httRxIds[writeSlot] = static_cast<UInt16>(id);
+
+    OSSynchronizeIO();
+    if (!httRxRing.syncForDevice()) {
+        ++rxPaddrRecycleFailures;
+        return false;
+    }
+    Ath10k::htcWriteLE32(static_cast<UInt8 *>(httRxIndex.virtualAddress()),
+                         nextWrite);
+    OSSynchronizeIO();
+    if (!httRxIndex.syncForDevice()) {
+        ++rxPaddrRecycleFailures;
+        return false;
+    }
+    if (!httRxOwnership.repostToFirmware(id)) {
+        ++rxPaddrOwnershipErrors;
+        ++rxPaddrRecycleFailures;
+        return false;
+    }
+    httRxWriteIdx = nextWrite;
+    ++rxPaddrRecycled;
+    return true;
+}
+
+void Ath10kHal::
+dropRxAmsduMembers(const Ath10k::RXAMSDUMember *members, UInt32 count)
+{
+    if (!members || count == 0)
+        return;
+    ++rxAmsduGroupsDropped;
+    rxPaddrNonStandaloneDrops += count;
+    rxDropped += count;
+    if (rxRecycleEnabled) {
+        for (UInt32 i = 0; i < count; ++i)
+            recycleRxPaddrBuffer(members[i].id);
+    }
+}
+
+void Ath10kHal::
+discardPendingRxAmsduGroup()
+{
+    const UInt32 count = rxAmsduGroup.count();
+    if (!count) {
+        rxAmsduGroup.clear();
+        rxAmsduPeerId = 0xffff;
+        rxAmsduVdevId = rxAmsduTid = 0xff;
+        return;
+    }
+
+    Ath10k::RXAMSDUMember members[kRxAmsduMaxMembers]{};
+    for (UInt32 i = 0; i < count; ++i) {
+        const Ath10k::RXAMSDUMember *member = rxAmsduGroup.member(i);
+        if (member)
+            members[i] = *member;
+    }
+    rxAmsduGroup.clear();
+    rxAmsduPeerId = 0xffff;
+    rxAmsduVdevId = rxAmsduTid = 0xff;
+    dropRxAmsduMembers(members, count);
+}
+
+UInt32 Ath10kHal::
+deliverRxEthernetAmsduGroup()
+{
+    const UInt32 count = rxAmsduGroup.count();
+    if (count < 2 || count > kRxAmsduMaxMembers ||
+        !httRxPool.allocated())
+        return 0;
+
+    struct _ifnet *ifp = &ic.ic_ac.ac_if;
+    if (!(ifp->if_flags & IFF_UP))
+        return 0;
+
+    // Allocate and validate the complete group before publishing any packet
+    // to BSD. This prevents malformed later members from causing partial RX.
+    mbuf_t packets[kRxAmsduMaxMembers]{};
+    UInt32 allocated = 0;
+    auto *pool = static_cast<UInt8 *>(httRxPool.virtualAddress());
+
+    for (UInt32 i = 0; i < count; ++i) {
+        const Ath10k::RXAMSDUMember *member = rxAmsduGroup.member(i);
+        if (!member || member->id >= Ath10k::kHTTRxPosted ||
+            !httRxOwnership.isHostOwned(member->id))
+            break;
+
+        const UInt8 *buf = pool +
+            static_cast<UInt64>(member->id) * Ath10k::kHTTRxBufferBytes;
+        if (!(Ath10k::wmiReadLE32(buf + 4) & 0x80000000u))
+            break;
+
+        const Ath10k::RXMsduBoundary boundary =
+            Ath10k::parseRXMsduBoundary(
+                Ath10k::wmiReadLE32(buf + Ath10k::kHTTRxMsduEndInfo0Offset));
+        if (boundary.first != (i == 0) ||
+            boundary.last != (i + 1 == count))
+            break;
+
+        const Ath10k::RXDecapFormat format =
+            Ath10k::rxDecapFormatFromInfo(Ath10k::wmiReadLE32(buf + 32));
+        if (format != Ath10k::RXDecapFormat::Ethernet2 ||
+            member->decapFormat != static_cast<UInt8>(format) ||
+            !Ath10k::rxPayloadWindowValid(
+                member->length, Ath10k::kHTTRxPayloadOffset,
+                Ath10k::kHTTRxBufferBytes, 14))
+            break;
+
+        unsigned int maxChunks = 1;
+        mbuf_t packet = nullptr;
+        if (mbuf_allocpacket(MBUF_DONTWAIT, member->length,
+                             &maxChunks, &packet) != 0 || !packet) {
+            if (packet)
+                mbuf_freem(packet);
+            break;
+        }
+        mbuf_setlen(packet, member->length);
+        mbuf_pkthdr_setlen(packet, member->length);
+        void *dst = mtod(packet, void *);
+        if (!dst) {
+            mbuf_freem(packet);
+            break;
+        }
+        bcopy(buf + Ath10k::kHTTRxPayloadOffset, dst, member->length);
+        packets[allocated++] = packet;
+    }
+
+    if (allocated != count) {
+        for (UInt32 i = 0; i < allocated; ++i)
+            mbuf_freem(packets[i]);
+        return 0;
+    }
+
+    const UInt64 before = ifp->if_ipackets;
+    struct mbuf_list list;
+    ml_init(&list);
+    for (UInt32 i = 0; i < allocated; ++i)
+        ml_enqueue(&list, packets[i]);
+    if_input(ifp, &list);
+    if (ifp->if_ipackets > before)
+        ++rxBsdInput;
+    rxMode2Delivered += count;
+    return count;
+}
+
+bool Ath10kHal::
+serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength,
+                  UInt16 peerId, UInt8 vdevId, UInt8 tid,
+                  bool lastInIndication)
+{
     rxLastStatus = status;
     if (!httRxOwnership.isHostOwned(id)) {
         ++rxPaddrOwnershipErrors;
         ++rxDropped;
-        return false; // ownership mismatch quarantines this ordered head
+        discardPendingRxAmsduGroup();
+        return false;
     }
-    // The ordered worker synchronized the pool before examining this head.
+
     auto *pool = static_cast<UInt8 *>(httRxPool.virtualAddress());
     const UInt8 *buf = pool + static_cast<UInt64>(id) * Ath10k::kHTTRxBufferBytes;
-    // An indication alone does not permit reusing the DMA buffer. Require the
-    // device DONE bit after syncing the pool; otherwise retain host ownership.
     if (!(Ath10k::wmiReadLE32(buf + 4) & 0x80000000u)) {
         ++rxNotDone;
         ++rxPaddrNotDone;
-        return false; // do not pop or move the unready head
+        return false;
     }
 
-    // QCA9377 uses qca988x_rx_desc_ops (RX descriptor v1). The
-    // programmed msdu_end offset is word 10; common.info0 is +16 bytes.
-    // Until complete A-MSDU reassembly exists, only standalone MSDUs
-    // (FIRST_MSDU && LAST_MSDU) may reach net80211/BSD.
-    if (status == 1) {
-        const UInt32 msduEndInfo0 =
-            Ath10k::wmiReadLE32(buf + Ath10k::kHTTRxMsduEndInfo0Offset);
-        if (!Ath10k::rxMsduIsStandalone(msduEndInfo0)) {
-            ++rxPaddrNonStandaloneDrops;
-            status = 0; // keep the common tail so a future safe recycle can run
-        }
+    if (status != 1) {
+        discardPendingRxAmsduGroup();
+        ++rxDropped;
+        if (rxRecycleEnabled)
+            recycleRxPaddrBuffer(id);
+        return true;
     }
 
-    bool delivered = false;
-    if (status == 1) {
-        const UInt32 length = msduLength;
-        const Ath10k::RXDecapFormat format =
-            Ath10k::rxDecapFormatFromInfo(Ath10k::wmiReadLE32(buf + 32));
-        const UInt8 *frame = buf + Ath10k::kHTTRxPayloadOffset;
-        if (Ath10k::rxPayloadWindowValid(
-                length, Ath10k::kHTTRxPayloadOffset, Ath10k::kHTTRxBufferBytes, 24)) {
-            if (format == Ath10k::RXDecapFormat::NativeWifi) {
-                if (ath10kIsEapolDataFrame(frame, length)) {
-                    ++rxEapolSeen;
-                    const UInt32 hdr = ath10kDataHeaderBytes(frame, length);
-                    if (length >= hdr + 15) {
-                        eapolRxLastInfo =
-                            (static_cast<UInt32>(frame[hdr + 13]) << 8) |
-                            static_cast<UInt32>(frame[hdr + 14]);
-                        if ((eapolRxLastInfo & 0x0080) &&
-                            !(eapolRxLastInfo & 0x0100)) {
-                            ++eapolRxMsg1;
-                            if (length >= hdr + 57)
-                                ++eapolAnonceCount;
-                            const UInt32 idx =
-                                eapolMsg1FrameCount % kEapolHist;
-                            eapolMsg1FrameLenHist[idx] = length;
-                            ++eapolMsg1FrameCount;
-                        }
-                        else if ((eapolRxLastInfo & 0x0080) &&
-                                 (eapolRxLastInfo & 0x0100) &&
-                                 (eapolRxLastInfo & 0x0040))
-                            ++eapolRxMsg3;
-                        else
-                            ++eapolRxOther;
+    const UInt32 info0 =
+        Ath10k::wmiReadLE32(buf + Ath10k::kHTTRxMsduEndInfo0Offset);
+    const Ath10k::RXMsduBoundary boundary =
+        Ath10k::parseRXMsduBoundary(info0);
+    const Ath10k::RXDecapFormat format =
+        Ath10k::rxDecapFormatFromInfo(Ath10k::wmiReadLE32(buf + 32));
+    const UInt32 length = msduLength;
+    const UInt32 minimumLength =
+        format == Ath10k::RXDecapFormat::Ethernet2 ? 14u : 24u;
+    const UInt8 *frame = buf + Ath10k::kHTTRxPayloadOffset;
+
+    if (!Ath10k::rxPayloadWindowValid(
+            length, Ath10k::kHTTRxPayloadOffset,
+            Ath10k::kHTTRxBufferBytes, minimumLength)) {
+        discardPendingRxAmsduGroup();
+        ++rxDropped;
+        if (rxRecycleEnabled)
+            recycleRxPaddrBuffer(id);
+        return true;
+    }
+
+    if (!boundary.first || !boundary.last) {
+        if (format == Ath10k::RXDecapFormat::Ethernet2 ||
+            format == Ath10k::RXDecapFormat::NativeWifi) {
+            // PADDR supplies one peer/vdev/TID for the complete indication.
+            // A group must not cross context or indication boundaries.
+            if (rxAmsduGroup.count() &&
+                (rxAmsduPeerId != peerId || rxAmsduVdevId != vdevId ||
+                 rxAmsduTid != tid))
+                discardPendingRxAmsduGroup();
+
+            Ath10k::RXAMSDUMember previous[kRxAmsduMaxMembers]{};
+            const UInt32 previousCount = rxAmsduGroup.count();
+            for (UInt32 i = 0; i < previousCount; ++i) {
+                const Ath10k::RXAMSDUMember *member = rxAmsduGroup.member(i);
+                if (member)
+                    previous[i] = *member;
+            }
+
+            const Ath10k::RXAMSDUAppendResult result =
+                rxAmsduGroup.append(static_cast<UInt16>(id),
+                                    static_cast<UInt16>(length),
+                                    static_cast<UInt8>(format),
+                                    boundary.first, boundary.last);
+            if (result == Ath10k::RXAMSDUAppendResult::Pending) {
+                if (previousCount == 0) {
+                    rxAmsduPeerId = peerId;
+                    rxAmsduVdevId = vdevId;
+                    rxAmsduTid = tid;
+                    ++rxAmsduGroupsStarted;
+                }
+                if (lastInIndication)
+                    discardPendingRxAmsduGroup();
+                return true;
+            }
+
+            if (result == Ath10k::RXAMSDUAppendResult::Dropped) {
+                if (previousCount)
+                    dropRxAmsduMembers(previous, previousCount);
+                else
+                    ++rxAmsduGroupsDropped;
+                rxAmsduPeerId = 0xffff;
+                rxAmsduVdevId = rxAmsduTid = 0xff;
+                ++rxPaddrNonStandaloneDrops;
+                ++rxDropped;
+                if (rxRecycleEnabled)
+                    recycleRxPaddrBuffer(id);
+                return true;
+            }
+
+            const UInt32 groupCount = rxAmsduGroup.count();
+            if (format == Ath10k::RXDecapFormat::Ethernet2) {
+                const UInt32 delivered = deliverRxEthernetAmsduGroup();
+                if (delivered == groupCount) {
+                    ++rxAmsduGroupsCompleted;
+                    rxAmsduMembersDelivered += groupCount;
+                    rxDelivered += groupCount;
+                } else {
+                    ++rxAmsduGroupsDropped;
+                    rxPaddrNonStandaloneDrops += groupCount;
+                    rxDropped += groupCount;
+                }
+                if (rxRecycleEnabled) {
+                    for (UInt32 i = 0; i < groupCount; ++i) {
+                        const Ath10k::RXAMSDUMember *member = rxAmsduGroup.member(i);
+                        if (member)
+                            recycleRxPaddrBuffer(member->id);
                     }
                 }
-                delivered = deliverRx80211Frame(frame, length);
-            } else if (format == Ath10k::RXDecapFormat::Ethernet2) {
-                // Firmware Ethernet-II (DIX) payload: pass to BSD input.
-                delivered = deliverRxEthernetFrame(frame, length);
+                rxAmsduGroup.clear();
+                rxAmsduPeerId = 0xffff;
+                rxAmsduVdevId = rxAmsduTid = 0xff;
             } else {
-                if (format == Ath10k::RXDecapFormat::Raw)
-                    ++rxPaddrRawDrops;
-                else if (format == Ath10k::RXDecapFormat::Ieee8023SnapLlc)
-                    ++rxPaddrSnapLlcDrops;
-                ++rxDropped;
+                // Native-WiFi members lack the full QoS MPDU/security context
+                // required by net80211. Never synthesize a replacement header.
+                Ath10k::RXAMSDUMember complete[kRxAmsduMaxMembers]{};
+                for (UInt32 i = 0; i < groupCount; ++i) {
+                    const Ath10k::RXAMSDUMember *member = rxAmsduGroup.member(i);
+                    if (member)
+                        complete[i] = *member;
+                }
+                rxAmsduGroup.clear();
+                rxAmsduPeerId = 0xffff;
+                rxAmsduVdevId = rxAmsduTid = 0xff;
+                dropRxAmsduMembers(complete, groupCount);
             }
-        } else {
-            ++rxDropped;
+            return true;
         }
+
+        discardPendingRxAmsduGroup();
+        if (format == Ath10k::RXDecapFormat::Raw)
+            ++rxPaddrRawDrops;
+        else if (format == Ath10k::RXDecapFormat::Ieee8023SnapLlc)
+            ++rxPaddrSnapLlcDrops;
+        ++rxPaddrNonStandaloneDrops;
+        ++rxDropped;
+        if (rxRecycleEnabled)
+            recycleRxPaddrBuffer(id);
+        return true;
+    }
+
+    // A standalone MSDU terminates any prior incomplete group but remains
+    // independently valid and can be delivered by its own decapsulation path.
+    discardPendingRxAmsduGroup();
+    if (format == Ath10k::RXDecapFormat::NativeWifi) {
+        if (ath10kIsEapolDataFrame(frame, length)) {
+            ++rxEapolSeen;
+            const UInt32 hdr = ath10kDataHeaderBytes(frame, length);
+            if (length >= hdr + 15) {
+                eapolRxLastInfo =
+                    (static_cast<UInt32>(frame[hdr + 13]) << 8) |
+                    static_cast<UInt32>(frame[hdr + 14]);
+                if ((eapolRxLastInfo & 0x0080) &&
+                    !(eapolRxLastInfo & 0x0100)) {
+                    ++eapolRxMsg1;
+                    if (length >= hdr + 57)
+                        ++eapolAnonceCount;
+                    const UInt32 idx = eapolMsg1FrameCount % kEapolHist;
+                    eapolMsg1FrameLenHist[idx] = length;
+                    ++eapolMsg1FrameCount;
+                } else if ((eapolRxLastInfo & 0x0080) &&
+                           (eapolRxLastInfo & 0x0100) &&
+                           (eapolRxLastInfo & 0x0040)) {
+                    ++eapolRxMsg3;
+                } else {
+                    ++eapolRxOther;
+                }
+            }
+        }
+        if (deliverRx80211Frame(frame, length))
+            ++rxDelivered;
+        else
+            ++rxDropped;
+    } else if (format == Ath10k::RXDecapFormat::Ethernet2) {
+        if (deliverRxEthernetFrame(frame, length))
+            ++rxDelivered;
+        else
+            ++rxDropped;
     } else {
+        if (format == Ath10k::RXDecapFormat::Raw)
+            ++rxPaddrRawDrops;
+        else if (format == Ath10k::RXDecapFormat::Ieee8023SnapLlc)
+            ++rxPaddrSnapLlcDrops;
         ++rxDropped;
     }
-    if (delivered)
-        ++rxDelivered;
 
-    // Repost only after the complete CPU-side read and successful DMA sync.
-    // Explicit PADDR mode has no FIFO read index: firmware returns buffer IDs,
-    // while the host append index advances only after ring + index sync succeed.
-    if (rxRecycleEnabled) {
-        if (!httRxRing.allocated() || !httRxIndex.allocated() ||
-            !httRxOwnership.isHostOwned(id)) {
-            ++rxPaddrRecycleFailures;
-            return true; // retain host ownership; do not redeliver this frame
-        }
-
-        const UInt32 mask = Ath10k::kHTTRingEntries - 1u;
-        auto *ring = static_cast<UInt8 *>(httRxRing.virtualAddress());
-        const UInt32 writeSlot = httRxWriteIdx & mask;
-        const UInt32 nextWrite = (httRxWriteIdx + 1u) & mask;
-        Ath10k::htcWriteLE32(ring + 4 * writeSlot,
-            static_cast<UInt32>(httRxPool.dmaAddress() +
-                                static_cast<UInt64>(id) * Ath10k::kHTTRxBufferBytes));
-        if (httRxIds)
-            httRxIds[writeSlot] = static_cast<UInt16>(id);
-
-        OSSynchronizeIO();
-        if (!httRxRing.syncForDevice()) {
-            ++rxPaddrRecycleFailures;
-            return true; // retain host ownership; do not redeliver this frame
-        }
-        Ath10k::htcWriteLE32(static_cast<UInt8 *>(httRxIndex.virtualAddress()),
-                             nextWrite);
-        OSSynchronizeIO();
-        if (!httRxIndex.syncForDevice()) {
-            ++rxPaddrRecycleFailures;
-            return true; // retain host ownership; do not redeliver this frame
-        }
-        if (!httRxOwnership.repostToFirmware(id)) {
-            ++rxPaddrOwnershipErrors;
-            ++rxPaddrRecycleFailures;
-            return true; // retain host ownership; do not redeliver this frame
-        }
-        httRxWriteIdx = nextWrite;
-        ++rxPaddrRecycled;
-    }
-    return true; // caller may now commit this exact queue head
+    if (rxRecycleEnabled)
+        recycleRxPaddrBuffer(id);
+    return true;
 }
 
 void Ath10kHal::
@@ -12464,6 +12707,11 @@ attach(IOPCIDevice *device)
     rxPaddrPoolSyncFailures = 0;
     rxPaddrOrdered.clear();
     rxPaddrPendingRetries = rxPaddrPendingDrops = rxPaddrPendingHigh = 0;
+    rxAmsduGroup.clear();
+    rxAmsduPeerId = 0xffff;
+    rxAmsduVdevId = rxAmsduTid = 0xff;
+    rxAmsduGroupsStarted = rxAmsduGroupsCompleted = 0;
+    rxAmsduGroupsDropped = rxAmsduMembersDelivered = 0;
     lastScanRoundEndTick = 0;
     fastScanCompletions = 0;
     scanNodeClears = 0;

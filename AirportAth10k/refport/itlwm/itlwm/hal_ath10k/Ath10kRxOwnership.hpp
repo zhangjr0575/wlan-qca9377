@@ -229,6 +229,9 @@ private:
 
 struct RXPaddrHeader {
     uint16_t count = 0;
+    uint16_t peerId = 0xffff;
+    uint8_t vdevId = 0xff;
+    uint8_t tid = 0xff;
     bool offload = false;
     bool fragment = false;
 };
@@ -269,6 +272,10 @@ inline bool parseRXPaddrHeader(const uint8_t *frame, uint32_t bytes,
     if (!count || count > 64 || 16u + 8u * count > bytes)
         return false;
     out.count = static_cast<uint16_t>(count);
+    out.peerId = static_cast<uint16_t>(frame[10]) |
+                 (static_cast<uint16_t>(frame[11]) << 8);
+    out.vdevId = frame[12];
+    out.tid = frame[9] & 0x1fu;
     // HTT_RX_IN_ORD_IND_INFO_OFFLOAD_MASK / FRAG_MASK.
     out.offload = (frame[9] & 0x20u) != 0;
     out.fragment = (frame[9] & 0x40u) != 0;
@@ -302,6 +309,10 @@ struct RXPendingBuffer {
     uint16_t id = 0;
     uint8_t status = 0;
     uint16_t msduLength = 0;
+    uint16_t peerId = 0xffff;
+    uint8_t vdevId = 0xff;
+    uint8_t tid = 0xff;
+    bool lastInIndication = false;
 };
 
 // Fixed-size, allocation-free retry queue for buffers returned by PADDR before
@@ -317,6 +328,10 @@ public:
         items_[tail_].id = static_cast<uint16_t>(id);
         items_[tail_].status = status;
         items_[tail_].msduLength = msduLength;
+        items_[tail_].peerId = 0xffff;
+        items_[tail_].vdevId = 0xff;
+        items_[tail_].tid = 0xff;
+        items_[tail_].lastInIndication = false;
         pending_[id] = true;
         tail_ = (tail_ + 1u) % BufferCount;
         ++count_;
@@ -407,7 +422,10 @@ public:
             return false;
         const RXPendingBuffer &head = items_[head_];
         if (head.id != expected.id || head.status != expected.status ||
-            head.msduLength != expected.msduLength)
+            head.msduLength != expected.msduLength ||
+            head.peerId != expected.peerId || head.vdevId != expected.vdevId ||
+            head.tid != expected.tid ||
+            head.lastInIndication != expected.lastInIndication)
             return false;
         pending_[head.id] = false;
         head_ = (head_ + 1u) % BufferCount;
