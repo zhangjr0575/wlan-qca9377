@@ -1540,3 +1540,12 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - Validation remains pending: no macOS/Xcode environment is available through
   this GitHub editing session; do not treat source review as a passing build or
   hardware test.
+
+
+## 2026-12-04 reference-project boundary clarification
+
+- 明确外部 `Ath10kMac/` 与 `itlwm/` 是只读参考项目，不作为 AirportAth10k 的构建目标；不要求构建它们，也不要求其文档、GitHub workflow、issue template 等非构建文件存在。
+- 区分项目内受版本管理的 `refport/itlwm/` 移植工作区与工作区根目录下的外部 `itlwm/` 参考副本，避免将两者混淆。
+- `make check-refs` 保留为可选的手动完整性审计，不属于 `make check`、构建、测试、CI 或提交门禁。审计发现差异只作提示，不再以非零状态阻断流程；不得为了消除提示而自动重生成参考快照。
+- `make check` 的驱动自身构建、ABI 检查和宿主机测试仍保持原样。实际必需的独立 SDK 文件仍由具体构建目标检查；这与构建外部参考项目是两回事。
+- 本次为协作规范、Makefile 帮助说明、可选审计脚本及进度文档的边界澄清；尚未执行本机构建或测试。
