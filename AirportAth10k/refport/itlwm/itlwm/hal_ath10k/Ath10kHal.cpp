@@ -7231,8 +7231,16 @@ cleanupPreviousConnection()
     bool dataTxStillOwned = false;
     for (UInt32 i = 0; i < kDataTxSlots; ++i)
         dataTxStillOwned = dataTxStillOwned || dataTxSlots[i].owned;
+    const bool managementTxStillOwned = httTxOwned;
     IOLockUnlock(txQueueLock);
 
+    // Unlike data slots, management TX uses the shared HTT command and payload
+    // buffers. Do not begin VDEV/peer teardown while that DMA is still owned.
+    if (managementTxStillOwned) {
+        joinStatus = "mgmt-tx-dma-still-owned";
+        IOLog("Ath10kHal: connection cleanup deferred; management HTT TX still owns DMA\n");
+        return false;
+    }
     if (!vdevStartIssued && !vdevStarted && !peerCreateIssued &&
         !peerCreated && !peerCacheUsed && !peerMapped && !dataTxStillOwned)
         return true;
@@ -7295,10 +7303,16 @@ cleanupPreviousConnection()
         dataTxStillOwned = false;
         for (UInt32 i = 0; i < kDataTxSlots; ++i)
             dataTxStillOwned = dataTxStillOwned || dataTxSlots[i].owned;
-        if (dataTxStillOwned) {
+        const bool managementTxStillOwnedAfterTeardown = httTxOwned;
+        if (dataTxStillOwned || managementTxStillOwnedAfterTeardown) {
             ok = false;
-            joinStatus = "data-tx-dma-still-owned";
-            IOLog("Ath10kHal: VDEV teardown complete but HTT TX completion is pending; retain DMA slots\n");
+            if (managementTxStillOwnedAfterTeardown) {
+                joinStatus = "mgmt-tx-dma-still-owned";
+                IOLog("Ath10kHal: VDEV teardown complete but management HTT TX completion is pending; retain TX state and DMA\n");
+            } else {
+                joinStatus = "data-tx-dma-still-owned";
+                IOLog("Ath10kHal: VDEV teardown complete but HTT TX completion is pending; retain DMA slots\n");
+            }
         } else {
             joinStage = 0;
             for (UInt32 i = 0; i < kDataTxSlots; ++i)
