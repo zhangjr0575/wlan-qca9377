@@ -6685,6 +6685,14 @@ scheduleJoinWork()
         joinStatus = "join-worker-unavailable";
         return;
     }
+    if (joinWorkRunning) {
+        // Do not queue the same ONCE call while its callback is active: some
+        // thread_call implementations may run a second invocation concurrently.
+        // The active worker checks this bit under the same lock before exit.
+        joinWorkRerunPending = true;
+        IOSimpleLockUnlock(stateQueueLock);
+        return;
+    }
     thread_call_enter(joinWorkCall);
     IOSimpleLockUnlock(stateQueueLock);
 }
@@ -9975,74 +9983,96 @@ joinWorkEntry(thread_call_param_t p0, thread_call_param_t)
 void Ath10kHal::
 runJoinWork()
 {
-    if (joinWorkRunning || shuttingDown)
+    if (!stateQueueLock)
         return;
-    joinWorkRunning = true;
-    ++joinWorkRuns;
-
-    for (;;) {
-        if (takeConnectionCleanupPending()) {
-            if (!joinLockAcquire("cleanup")) {
-                markConnectionCleanupPending();
-                break;
-            }
-            if (!cleanupPreviousConnection())
-                IOLog("Ath10kHal: 异步清理上一轮 PEER/VDEV 未完全成功\n");
-            joinLockRelease();
-        }
-        Ath10k::NewStateItem item;
-        bool have = false;
-        if (!stateQueueLock)
-            break;
-        IOSimpleLockLock(stateQueueLock);
-        have = pendingStates.pop(item);
+    IOSimpleLockLock(stateQueueLock);
+    if (shuttingDown) {
         IOSimpleLockUnlock(stateQueueLock);
-        if (!have || shuttingDown)
-            break;
-
-        // 固件动作（有界、串行、失败只记录）
-        bool firmwareReady = true;
-        if (item.nstate == IEEE80211_S_AUTH) {
-            if (joinEnabled && !runJoinPrepare()) {
-                firmwareReady = false;
-                IOLog("Ath10kHal: JOIN prepare FAILED status=%s（不推进到 AUTH）\n",
-                      joinStatus ? joinStatus : "?");
-            }
-        } else if (item.nstate == IEEE80211_S_RUN) {
-            if (joinEnabled && !runJoinComplete()) {
-                firmwareReady = false;
-                IOLog("Ath10kHal: JOIN complete FAILED status=%s\n",
-                      joinStatus ? joinStatus : "?");
-            }
-        }
-
-        // M1d54：固件侧没准备好就**不要**推进 net80211 状态机。
-        // 之前即使 prepare 失败也照样 defaultNewState(AUTH)，net80211 于是发出
-        // 认证帧（真机 M1d53：auth-frame-count=1 但 peer-mapped=0），AP 不可能响应。
-        if (!firmwareReady) {
-            IOLog("Ath10kHal: 连接准备失败，退回 SCAN（state=%d）\n", (int)ic.ic_state);
-            // 不能调用 net80211 默认回调（它不会回调 ath_newstate，
-            // P0-1）。走自己的 SCAN 分支，复位 join 状态并排清理。
-            handleNewState(&ic, IEEE80211_S_SCAN, item.arg);
-            continue;
-        }
-
-        // 固件就绪后才推进 net80211 状态机（与 iwx/iwm 一致）
-        const enum ieee80211_state ns = static_cast<enum ieee80211_state>(item.nstate);
-        IOLog("Ath10kHal: newstate -> %d（worker 转交 net80211）\n", (int)ns);
-        const int nsResult = defaultNewState ? defaultNewState(&ic, ns, item.arg) : 0;
-        if (ns == IEEE80211_S_RUN && nsResult == 0)
-            ++joinEnteredRun;
-
-        // M1d52：泵必须在状态真正变成 AUTH/RUN **之后**启动。
-        // 之前放在 defaultNewState 之前，runRxPump 的循环条件是
-        // `ic_state >= IEEE80211_S_AUTH`，当时还是 SCAN → 线程立刻退出，
-        // 认证响应没人收（真机表现为 mgmt-tx-completed=1 但 mgmt-rx-auth=0）。
-        if (ns >= IEEE80211_S_AUTH)
-            startRxPump();
+        return;
     }
+    if (joinWorkRunning) {
+        joinWorkRerunPending = true;
+        IOSimpleLockUnlock(stateQueueLock);
+        return;
+    }
+    joinWorkRunning = true;
+    joinWorkRerunPending = false;
+    ++joinWorkRuns;
+    IOSimpleLockUnlock(stateQueueLock);
 
-    joinWorkRunning = false;
+    // Producers set joinWorkRerunPending instead of entering this ONCE call
+    // again while it is active. Drain all work already present, then perform
+    // the final pending check and clear joinWorkRunning atomically.
+    for (;;) {
+        for (;;) {
+            if (takeConnectionCleanupPending()) {
+                if (!joinLockAcquire("cleanup")) {
+                    markConnectionCleanupPending();
+                    break;
+                }
+                if (!cleanupPreviousConnection())
+                    IOLog("Ath10kHal: 异步清理上一轮 PEER/VDEV 未完全成功\\n");
+                joinLockRelease();
+            }
+            Ath10k::NewStateItem item;
+            bool have = false;
+            IOSimpleLockLock(stateQueueLock);
+            have = pendingStates.pop(item);
+            IOSimpleLockUnlock(stateQueueLock);
+            if (!have || shuttingDown)
+                break;
+
+            // 固件动作（有界、串行、失败只记录）
+            bool firmwareReady = true;
+            if (item.nstate == IEEE80211_S_AUTH) {
+                if (joinEnabled && !runJoinPrepare()) {
+                    firmwareReady = false;
+                    IOLog("Ath10kHal: JOIN prepare FAILED status=%s（不推进到 AUTH）\\n",
+                          joinStatus ? joinStatus : "?");
+                }
+            } else if (item.nstate == IEEE80211_S_RUN) {
+                if (joinEnabled && !runJoinComplete()) {
+                    firmwareReady = false;
+                    IOLog("Ath10kHal: JOIN complete FAILED status=%s\\n",
+                          joinStatus ? joinStatus : "?");
+                }
+            }
+
+            // M1d54：固件侧没准备好就**不要**推进 net80211 状态机。
+            // 之前即使 prepare 失败也照样 defaultNewState(AUTH)，net80211 于是发出
+            // 认证帧（真机 M1d53：auth-frame-count=1 但 peer-mapped=0），AP 不可能响应。
+            if (!firmwareReady) {
+                IOLog("Ath10kHal: 连接准备失败，退回 SCAN（state=%d）\\n", (int)ic.ic_state);
+                // 不能调用 net80211 默认回调（它不会回调 ath_newstate，
+                // P0-1）。走自己的 SCAN 分支，复位 join 状态并排清理。
+                handleNewState(&ic, IEEE80211_S_SCAN, item.arg);
+                continue;
+            }
+
+            // 固件就绪后才推进 net80211 状态机（与 iwx/iwm 一致）
+            const enum ieee80211_state ns = static_cast<enum ieee80211_state>(item.nstate);
+            IOLog("Ath10kHal: newstate -> %d（worker 转交 net80211）\\n", (int)ns);
+            const int nsResult = defaultNewState ? defaultNewState(&ic, ns, item.arg) : 0;
+            if (ns == IEEE80211_S_RUN && nsResult == 0)
+                ++joinEnteredRun;
+
+            // M1d52：泵必须在状态真正变成 AUTH/RUN **之后**启动。
+            // 之前放在 defaultNewState 之前，runRxPump 的循环条件是
+            // `ic_state >= IEEE80211_S_AUTH`，当时还是 SCAN → 线程立刻退出，
+            // 认证响应没人收（真机表现为 mgmt-tx-completed=1 但 mgmt-rx-auth=0）。
+            if (ns >= IEEE80211_S_AUTH)
+                startRxPump();
+        }
+
+        IOSimpleLockLock(stateQueueLock);
+        const bool rerun = joinWorkRerunPending && !shuttingDown;
+        joinWorkRerunPending = false;
+        if (!rerun)
+            joinWorkRunning = false;
+        IOSimpleLockUnlock(stateQueueLock);
+        if (!rerun)
+            return;
+    }
 }
 
 int Ath10kHal::
@@ -12648,6 +12678,7 @@ attach(IOPCIDevice *device)
     pendingStates.clear();
     joinWorkCall = nullptr;
     joinWorkRunning = false;
+    joinWorkRerunPending = false;
     joinWorkRuns = 0;
     joinCompleteSkips = 0;
     joinStateDrops = 0;

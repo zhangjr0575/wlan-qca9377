@@ -969,7 +969,8 @@ public:
     Ath10k::NewStateQueue pendingStates;
     IOSimpleLock *stateQueueLock;
     thread_call_t joinWorkCall;
-    volatile bool joinWorkRunning;
+    bool joinWorkRunning;             // protected by stateQueueLock
+    bool joinWorkRerunPending;        // coalesces producers while the worker is active
     UInt32 joinWorkRuns;                    // worker 执行次数（诊断）
     UInt32 joinCompleteSkips;               // stage 7 后重复 RUN 的幂等跳过次数
     UInt32 joinStateDrops;                  // 队列满丢弃的旧状态数
