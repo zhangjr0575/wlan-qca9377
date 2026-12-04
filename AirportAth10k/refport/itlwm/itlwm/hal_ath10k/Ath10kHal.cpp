@@ -7228,24 +7228,40 @@ cleanupPreviousConnection()
         return false;
     }
     IOLockLock(txQueueLock);
+    if (connectionCleanupActive) {
+        IOLockUnlock(txQueueLock);
+        joinStatus = "connection-cleanup-already-active";
+        return false;
+    }
     bool dataTxStillOwned = false;
     for (UInt32 i = 0; i < kDataTxSlots; ++i)
         dataTxStillOwned = dataTxStillOwned || dataTxSlots[i].owned;
     const bool managementTxStillOwned = httTxOwned;
-    IOLockUnlock(txQueueLock);
-
-    // Unlike data slots, management TX uses the shared HTT command and payload
-    // buffers. Do not begin VDEV/peer teardown while that DMA is still owned.
     if (managementTxStillOwned) {
+        IOLockUnlock(txQueueLock);
         joinStatus = "mgmt-tx-dma-still-owned";
         IOLog("Ath10kHal: connection cleanup deferred; management HTT TX still owns DMA\n");
         return false;
     }
+    // Close the submit gate atomically with the ownership check. TX service
+    // and its final submit boundaries use this same lock, so no new HTT TX can
+    // race VDEV_DOWN/PEER_DELETE/VDEV_STOP after this point.
+    connectionCleanupActive = true;
+    IOLockUnlock(txQueueLock);
+
+    auto finishCleanup = [this](bool result) {
+        if (txQueueLock) {
+            IOLockLock(txQueueLock);
+            connectionCleanupActive = false;
+            IOLockUnlock(txQueueLock);
+        }
+        return result;
+    };
     if (!vdevStartIssued && !vdevStarted && !peerCreateIssued &&
         !peerCreated && !peerCacheUsed && !peerMapped && !dataTxStillOwned)
-        return true;
+        return finishCleanup(true);
     if (!wmiTxBuffer.allocated() || !wmiEndpoint || wmiEndpoint == 0xff)
-        return false;
+        return finishCleanup(false);
 
     UInt8 *buf = static_cast<UInt8 *>(wmiTxBuffer.virtualAddress());
     UInt8 bssid[6] = {};
@@ -7324,7 +7340,7 @@ cleanupPreviousConnection()
         IOLockUnlock(txQueueLock);
     }
     if (!ok)
-        return false;
+        return finishCleanup(false);
     // 每连接状态必须复位，不能只用 attach 时的初值；否则第二次连接
     // 会在新 PTK 前就置 0x42、跳过 PEER_AUTHORIZE(1)、EAPOL 优先失效。
     portAuthorized = false;
@@ -7333,7 +7349,7 @@ cleanupPreviousConnection()
     negotiatedWmmValid = false;
     dataSkipHead = dataSkipTail = dataSkipCount = 0;
     rxDeferHead = rxDeferTail = rxDeferCount = 0;
-    return ok;
+    return finishCleanup(ok);
 }
 
 bool Ath10kHal::
@@ -9915,6 +9931,8 @@ serviceMgmtQueueLocked()
 {
     if (!joinEnabled || shuttingDown || !attached)
         return;
+    if (connectionCleanupActive)
+        return;
     serviceTxWatchdog();
     // A failed completion owns the retry image until its retry is submitted
     // or the bounded retry budget is exhausted. Do not dequeue a newer frame
@@ -10012,6 +10030,11 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
         return false;
     // Every caller holds txQueueLock. Recheck ownership at the final submit
     // boundary so a stale worker-side precheck cannot replace an active frame.
+    if (connectionCleanupActive) {
+        ++mgmtTxDeferred;
+        joinStatus = "connection-cleanup-active";
+        return false;
+    }
     if (httTxOwned) {
         ++mgmtTxDeferred;
         joinStatus = "mgmt-tx-busy";
@@ -10212,7 +10235,7 @@ serviceDataQueue()
 void Ath10kHal::
 serviceDataQueueLocked()
 {
-    if (!joinEnabled || shuttingDown || !attached)
+    if (!joinEnabled || shuttingDown || !attached || connectionCleanupActive)
         return;
     serviceTxWatchdog();
     if (httTxOwned || dataTxPending >= kDataTxSlots) {
@@ -10382,6 +10405,11 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     if (!joinEnabled || !httEndpoint || httEndpoint == 0xff || !frame ||
         length < 14 || length > kMgmtTxBufferBytes)
         return false;
+    if (connectionCleanupActive) {
+        ++dataTxDeferred;
+        joinStatus = "connection-cleanup-active";
+        return false;
+    }
     if (!ensureTargetAwake("data-tx")) {
         ++dataTxFailed;
         joinStatus = "data-tx-target-asleep";
@@ -11992,6 +12020,7 @@ attach(IOPCIDevice *device)
     if (!txQueueLock)
         txQueueLock = IOLockAlloc();
     txQueueLockSkips = 0;
+    connectionCleanupActive = false;
     if (!stateQueueLock)
         stateQueueLock = IOSimpleLockAlloc();
     if (!wmiPumpStateLock)
