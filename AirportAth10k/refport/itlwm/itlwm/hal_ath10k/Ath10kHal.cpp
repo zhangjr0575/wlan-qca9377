@@ -7676,6 +7676,15 @@ runJoinPrepareLocked()
 {
     if (!joinEnabled)
         return false;
+    if (txQueueLock) {
+        IOLockLock(txQueueLock);
+        const bool cleanupBlocked = connectionCleanupBlocked;
+        IOLockUnlock(txQueueLock);
+        if (cleanupBlocked) {
+            joinStatus = "join-connection-cleanup-pending";
+            return false;
+        }
+    }
     if (joinStage >= 3)          // 已经准备过
         return true;
     // Do not start a new VDEV/peer lifecycle while an earlier management TX
@@ -7849,7 +7858,18 @@ runJoinPrepareLocked()
 bool Ath10kHal::
 runJoinCompleteLocked()
 {
-    if (!joinEnabled || joinStage < 2)  // 2 = 已建 peer，3+ = 已 peer_assoc
+    if (!joinEnabled)
+        return false;
+    if (txQueueLock) {
+        IOLockLock(txQueueLock);
+        const bool cleanupBlocked = connectionCleanupBlocked;
+        IOLockUnlock(txQueueLock);
+        if (cleanupBlocked) {
+            joinStatus = "join-connection-cleanup-pending";
+            return false;
+        }
+    }
+    if (joinStage < 2)            // 2 = 已建 peer，3+ = 已 peer_assoc
         return false;
     if (joinStage >= 7) {
         // M1d111：net80211 可能重复派发 RUN。stage 7 已表示
@@ -10011,13 +10031,22 @@ runJoinWork()
     for (;;) {
         for (;;) {
             if (takeConnectionCleanupPending()) {
+                bool cleanupOk = false;
                 if (!joinLockAcquire("cleanup")) {
                     markConnectionCleanupPending();
-                    break;
+                } else {
+                    cleanupOk = cleanupPreviousConnection();
+                    if (!cleanupOk)
+                        IOLog("Ath10kHal: 异步清理上一轮 PEER/VDEV 未完全成功，暂停状态队列\n");
+                    joinLockRelease();
+                    if (!cleanupOk)
+                        markConnectionCleanupPending();
                 }
-                if (!cleanupPreviousConnection())
-                    IOLog("Ath10kHal: 异步清理上一轮 PEER/VDEV 未完全成功\n");
-                joinLockRelease();
+                // Do not advance AUTH/RUN while the previous peer/VDEV still
+                // owns firmware state or DMA. The TX completion, WMI credit,
+                // or late PEER_UNMAP path will schedule this worker again.
+                if (!cleanupOk)
+                    break;
             }
             Ath10k::NewStateItem item;
             bool have = false;
