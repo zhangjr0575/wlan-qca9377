@@ -116,6 +116,33 @@ enum class RXDecapFormat : uint8_t {
     Ieee8023SnapLlc = 3
 };
 
+// WMI INIT resource_config.rx_decap_mode. QCA9377 currently runs Native Wi-Fi
+// so ordinary data retains the 802.11 header required by net80211. ath10k may
+// still report RAW descriptors in Native-Wi-Fi/Ethernet modes for control
+// traffic; Ethernet-II is only expected when Ethernet mode is configured.
+enum class RXDecapMode : uint32_t {
+    Raw = 0,
+    NativeWifi = 1,
+    Ethernet = 2
+};
+static constexpr RXDecapMode kRXDefaultDecapMode = RXDecapMode::NativeWifi;
+
+inline bool rxDecapModeAllowsFormat(RXDecapMode mode, RXDecapFormat format)
+{
+    if (format == RXDecapFormat::Raw)
+        return true;
+    switch (mode) {
+    case RXDecapMode::Raw:
+        return false;
+    case RXDecapMode::NativeWifi:
+        return format == RXDecapFormat::NativeWifi;
+    case RXDecapMode::Ethernet:
+        return format == RXDecapFormat::NativeWifi ||
+               format == RXDecapFormat::Ethernet2;
+    }
+    return false;
+}
+
 inline RXDecapFormat rxDecapFormatFromInfo(uint32_t msduStartInfo)
 {
     return static_cast<RXDecapFormat>((msduStartInfo >> 8) & 0x3u);

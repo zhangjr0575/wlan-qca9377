@@ -127,6 +127,20 @@ void testRxPaddrDiscardDecision() {
 }
 
 void testRxDecapFormat() {
+    using Format = Ath10k::RXDecapFormat;
+    using Mode = Ath10k::RXDecapMode;
+    CHECK_EQ(static_cast<uint32_t>(Ath10k::kRXDefaultDecapMode), 1u);
+    CHECK(Ath10k::rxDecapModeAllowsFormat(Mode::NativeWifi, Format::Raw));
+    CHECK(Ath10k::rxDecapModeAllowsFormat(Mode::NativeWifi, Format::NativeWifi));
+    CHECK(!Ath10k::rxDecapModeAllowsFormat(Mode::NativeWifi, Format::Ethernet2));
+    CHECK(!Ath10k::rxDecapModeAllowsFormat(Mode::NativeWifi, Format::Ieee8023SnapLlc));
+    CHECK(Ath10k::rxDecapModeAllowsFormat(Mode::Ethernet, Format::Raw));
+    CHECK(Ath10k::rxDecapModeAllowsFormat(Mode::Ethernet, Format::NativeWifi));
+    CHECK(Ath10k::rxDecapModeAllowsFormat(Mode::Ethernet, Format::Ethernet2));
+    CHECK(!Ath10k::rxDecapModeAllowsFormat(Mode::Ethernet, Format::Ieee8023SnapLlc));
+    CHECK(Ath10k::rxDecapModeAllowsFormat(Mode::Raw, Format::Raw));
+    CHECK(!Ath10k::rxDecapModeAllowsFormat(Mode::Raw, Format::NativeWifi));
+
     CHECK(Ath10k::rxDecapFormatFromInfo(0u) == Ath10k::RXDecapFormat::Raw);
     CHECK(Ath10k::rxDecapFormatFromInfo(1u << 8) == Ath10k::RXDecapFormat::NativeWifi);
     CHECK(Ath10k::rxDecapFormatFromInfo(2u << 8) == Ath10k::RXDecapFormat::Ethernet2);

@@ -3,6 +3,7 @@
 #include <IOKit/IOTypes.h>
 
 #include "Ath10kHTC.hpp"
+#include "../Ath10kRxOwnership.hpp"
 
 // 精简版 WMI TLV ABI（对齐 Linux v6.12 drivers/net/wireless/ath/ath10k/wmi-tlv.h）。
 //
@@ -538,6 +539,9 @@ inline const char *buildWMIInit(UInt8 *f, UInt32 capacity, const WMIEventInfo &b
     if (chains > hardwareChains)
         chains = hardwareChains;
     cfg[7] = cfg[8] = (1u << chains) - 1u;
+    // wmi_resource_config_10x.rx_decap_mode is word 13. Keep this named
+    // instead of relying on the historical literal 1 in the defaults above.
+    cfg[13] = static_cast<UInt32>(kRXDefaultDecapMode);
     // Linux 在 WMI_SERVICE_4ADDR 置位时才启用 4 地址（service 65）
     if (boot.serviceBitmap[65 / 32] & (1u << (65 % 32)))
         cfg[2] = cfg[3] = 4;

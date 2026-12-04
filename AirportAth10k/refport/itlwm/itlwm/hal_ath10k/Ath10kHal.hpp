@@ -743,6 +743,7 @@ public:
     UInt16 *httRxIds = nullptr;             // 2048 × u16：槽位 → 缓冲 id
     UInt32 rxIndications, rxMpdus, rxDelivered, rxDropped;
     UInt32 rxIndBad, rxNotDone, rxMode2Drops, rxLastStatus;
+    UInt32 rxDecapFormatDrops;
     UInt32 rxRingReposts;                  // RX 环重投递次数（vdev start 后）
     UInt32 rxPaddrInds, rxPaddrMsdus;                            // HTT 0x12 indications / MSDU entries
     UInt32 rxPaddrFragmentInds, rxPaddrFragmentDrops; // unsupported fragment indications / MSDUs

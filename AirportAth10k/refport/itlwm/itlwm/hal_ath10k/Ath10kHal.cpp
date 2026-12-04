@@ -8196,6 +8196,9 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-not-done", rxNotDone);
     publishNumber(service, "ath10k-rx-mode2-drops", rxMode2Drops);
     publishNumber(service, "ath10k-rx-mode2-delivered", rxMode2Delivered);
+    publishNumber(service, "ath10k-rx-decap-mode",
+                  static_cast<UInt32>(Ath10k::kRXDefaultDecapMode));
+    publishNumber(service, "ath10k-rx-decap-format-drops", rxDecapFormatDrops);
     publishNumber(service, "ath10k-rx-last-status", rxLastStatus);
     publishNumber(service, "ath10k-rx-ring-reposts", rxRingReposts);
     publishNumber(service, "ath10k-rx-paddr-inds", rxPaddrInds);
@@ -11378,6 +11381,14 @@ serviceOneRxPaddr(UInt32 id, UInt32 status, UInt32 msduLength,
         Ath10k::parseRXMsduBoundary(info0);
     const Ath10k::RXDecapFormat format =
         Ath10k::rxDecapFormatFromInfo(Ath10k::wmiReadLE32(buf + 32));
+    if (!Ath10k::rxDecapModeAllowsFormat(Ath10k::kRXDefaultDecapMode, format)) {
+        discardPendingRxAmsduGroup();
+        ++rxDecapFormatDrops;
+        ++rxDropped;
+        if (rxRecycleEnabled)
+            recycleRxPaddrBuffer(id);
+        return true;
+    }
     const UInt32 length = msduLength;
     const UInt32 minimumLength =
         format == Ath10k::RXDecapFormat::Ethernet2 ? 14u : 24u;
@@ -11573,7 +11584,11 @@ serviceOneRxMpdu(UInt32 status)
             const Ath10k::RXDecapFormat format =
                 Ath10k::rxDecapFormatFromInfo(Ath10k::wmiReadLE32(buf + 32));
             const UInt8 *frame = buf + Ath10k::kHTTRxPayloadOffset;
-            if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - Ath10k::kHTTRxPayloadOffset) {
+            if (!Ath10k::rxDecapModeAllowsFormat(Ath10k::kRXDefaultDecapMode,
+                                                 format)) {
+                ++rxDecapFormatDrops;
+                ++rxDropped;
+            } else if (length >= 24 && length <= Ath10k::kHTTRxBufferBytes - Ath10k::kHTTRxPayloadOffset) {
                 if (format == Ath10k::RXDecapFormat::NativeWifi) {
                     // 原生 802.11 帧：直接交给 net80211（它会解封装后 if_input）
                     delivered = deliverRx80211Frame(frame, length);
@@ -12793,6 +12808,7 @@ attach(IOPCIDevice *device)
     httRxReadIdx = httRxWriteIdx = 0;
     rxIndications = rxMpdus = rxDelivered = rxDropped = 0;
     rxIndBad = rxNotDone = rxMode2Drops = rxMode2Delivered = 0;
+    rxDecapFormatDrops = 0;
     rxLastStatus = 0xffffffffu;
     rxRingReposts = 0;
     rxPaddrInds = rxPaddrMsdus = 0;
