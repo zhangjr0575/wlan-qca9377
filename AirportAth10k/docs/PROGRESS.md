@@ -1495,3 +1495,29 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - 新增 `cePipesMayBeActive`：开始 CE 初始化尝试前即置 true；只有全部 CE deinit/readback 成功，或 teardown 全局复位成功后才清除。detach guard 现在同时检查 `cePipesMayBeActive`、`cePipesProgrammed` 和 `httSetupStage >= 2`。
 - `releaseCERings()` 不擅自清除不确定状态；只有 quiesce 或完整 deinit 成功才清除该标志，避免单纯释放 host ring 后掩盖 target 仍可能持有 DMA 地址的事实。
 - 本轮未执行本机编译、单测或真机验证。
+
+## 2026-12-04 continuation: production RX A-MSDU source review
+
+- Re-opened the active `agent/sequoia-production-consolidation` branch and
+  verified the Sequoia production HAL source rather than relying on the older
+  progress snapshot.
+- Confirmed that normal in-order PADDR handling now uses a serialized ordered
+  work queue, whole-indication ownership preflight, a shared pool DMA sync,
+  DONE-gated head processing, and bounded A-MSDU member accumulation.
+- Confirmed Ethernet-II A-MSDU delivery validates and copies every member
+  before calling BSD `if_input()`; malformed/incomplete groups are dropped
+  as a whole. Native-Wi-Fi A-MSDU, RAW, SNAP/LLC, fragment and offload paths
+  remain fail-closed.
+- RX recycle remains disabled by default. The opt-in refill path has a bounded
+  batch publisher and an explicit uncertain-index-sync quarantine, but it is
+  not production-validated and must not be enabled.
+- Updated `docs/RX_OWNERSHIP_2026-12-01.md` to supersede stale statements that
+  A-MSDU grouping is wholly unimplemented and to record the remaining hardware
+  and test gates.
+- Documentation-only commit: `b0f2f6f1a36301a8d9992fecb821e16d8354cff5`.
+- No CI workflow run was associated with this documentation commit. Host
+  `make tests`, `make check`, `make check-refs`, Sequoia Release build and
+  physical-device RX remain unverified in this execution.
+- Next: audit reset/stop/deauth paths for ordered-queue and partial A-MSDU
+  invalidation; add targeted host tests for group context/indication boundary
+  behavior; then request one local validation milestone.
