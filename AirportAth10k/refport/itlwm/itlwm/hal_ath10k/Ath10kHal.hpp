@@ -217,7 +217,7 @@ private:
     // 只发送不等待的 HTC 控制帧（SETUP_COMPLETE 走这条）
     bool htcSendControlFrame(const UInt8 *frame, UInt32 bytes);
     // 非阻塞推进一次 WMI 管线：CE2 事件 + CE1 信用回报 + 固件心跳
-    bool wmiPumpOnce(bool &gotEvent);
+    bool wmiPumpOnce(bool &gotEvent, bool *pumpBusy = nullptr);
     // 读并发布 FW_INDICATOR（EVENT_PENDING 表示固件崩溃）
     bool sampleFirmwareIndicator();
     // 把 wmiEvent 合并进 HAL 状态

@@ -3704,9 +3704,11 @@ wmiPumpExit()
 // 非 owner 线程立即返回（不睡眠、不抢 joinLock），由 owner 继续处理事件；
 // owner 同线程重入允许（EAPOL → net80211 → set_key → wmiSubmitAndReclaim）。
 bool Ath10kHal::
-wmiPumpOnce(bool &gotEvent)
+wmiPumpOnce(bool &gotEvent, bool *pumpBusy)
 {
     gotEvent = false;
+    if (pumpBusy)
+        *pumpBusy = false;
     if (shuttingDown)
         return false;
     if (!wmiPumpStateLock) {
@@ -3715,6 +3717,8 @@ wmiPumpOnce(bool &gotEvent)
     }
     if (!wmiPumpEnter()) {
         ++wmiPumpBusySkips;
+        if (pumpBusy)
+            *pumpBusy = true;
         return true;
     }
     const bool ok = wmiPumpOnceBody(gotEvent);
@@ -3741,6 +3745,8 @@ wmiPumpOnceBody(bool &gotEvent)
         bool hasPacket = false;
         if (!htcRuntimePump(hasPacket))
             return false;
+        if (hasPacket)
+            gotEvent = true; // CE1/HTT traffic is activity even without a CE2 WMI event.
         if (!hasPacket)
             break;
     }
@@ -7252,12 +7258,27 @@ waitForPeerUnmapReply(const UInt8 *mac, UInt8 vdevId, UInt32 timeoutMs)
         const bool stillMapped = peerMapTracker.hasMac(mac, vdevId);
         IOLockUnlock(txQueueLock);
         if (poisoned) { joinStatus = "peer-map-tracker-poisoned"; return false; }
-        if (!stillMapped) return true;
         if (shuttingDown) return false;
+
+        // PEER_MAP can already be queued on CE1 even when the software tracker
+        // is still empty. Require an owned pump pass that observes no CE1 or
+        // CE2 traffic before treating an empty map as proof of deletion.
         bool gotEvent = false;
-        if (!wmiPumpOnce(gotEvent)) {
+        bool pumpBusy = false;
+        if (!wmiPumpOnce(gotEvent, &pumpBusy)) {
             joinStatus = "peer-unmap-pump-failed";
             return false;
+        }
+        if (pumpBusy) {
+            IOSleep(1);
+            continue;
+        }
+        if (!gotEvent) {
+            IOLockLock(txQueueLock);
+            const bool stillMappedAfterIdle = peerMapTracker.hasMac(mac, vdevId);
+            IOLockUnlock(txQueueLock);
+            if (!stillMappedAfterIdle)
+                return true;
         }
         UInt64 now = 0;
         absolutetime_to_nanoseconds(mach_absolute_time(), &now);
