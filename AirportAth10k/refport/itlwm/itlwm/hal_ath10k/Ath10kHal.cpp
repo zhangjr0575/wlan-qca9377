@@ -12263,6 +12263,8 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
     }
     if (type == 0x07) {                      // TX_COMPL_IND（数据帧发送完成）
         const UInt32 count = f[10];
+        if (txQueueLock)
+            IOLockLock(txQueueLock);
         // At most kDataTxSlots data descriptors can be outstanding locally.
         // Reject impossible firmware counts before walking the ID array; this
         // also bounds work on a malformed completion indication.
@@ -12270,10 +12272,10 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
             bytes < 12u + 2u * count) {
             ++httTxCompletionMismatch;
             joinStatus = "data-tx-completion-count";
+            if (txQueueLock)
+                IOLockUnlock(txQueueLock);
             return;
         }
-        if (txQueueLock)
-            IOLockLock(txQueueLock);
         ++httTxCompletionSeen;
         const UInt32 status = f[9] & 0x7;
         for (UInt32 i = 0; i < count; ++i) {
