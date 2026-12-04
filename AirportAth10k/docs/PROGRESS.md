@@ -1521,3 +1521,22 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - Next: audit reset/stop/deauth paths for ordered-queue and partial A-MSDU
   invalidation; add targeted host tests for group context/indication boundary
   behavior; then request one local validation milestone.
+
+### 2026-12-04 RX lifecycle hardening
+
+- Found that an incomplete PADDR A-MSDU could remain in the accumulator when
+  net80211 transitioned back to SCAN, allowing stale members to survive into
+  a later association attempt.
+- Added a deferred reset handoff: SCAN callbacks set
+  `rxAmsduResetPending` under `wmiPumpStateLock`; the serialized WMI/RX pump
+  consumes it and discards the partial group before retrying queued PADDR work.
+  The RX-owned accumulator is never mutated directly by the callback thread.
+- Initialized the handoff flag with the HAL state. Updated the RX ownership
+  review with the race-avoidance rationale and validation boundary.
+- Code commits: `8e5faea233926a1cc4e68bd71fe63c1a978847db`,
+  `946910cef28b2a6bd5d90c4384837333aaf49724`,
+  `84b698637b8fdfb893ffe29b128af8c6070dacf0`.
+  Documentation commit: `118881dd3ff8bfb4f69ff0a50a20958e9756cd84`.
+- Validation remains pending: no macOS/Xcode environment is available through
+  this GitHub editing session; do not treat source review as a passing build or
+  hardware test.
