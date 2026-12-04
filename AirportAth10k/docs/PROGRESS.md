@@ -1567,3 +1567,18 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   （ath10k_htt_rx_extract_amsdu() 与 ath10k_htt_rx_in_ord_ind()）。
 - 本次为协议语义复核与进度记录，没有改变 RX 行为；Native-Wi-Fi A-MSDU
   仍 fail-closed，RX recycle 仍关闭。未执行本机编译、单测或硬件验证。
+
+## 2026-12-04 HTT data TX completion count hardening
+
+- 复核 CE1/HTT 完成事件路径后，确认数据 TX 在途槽容量固定为
+  `kDataTxSlots = 4`，每个 `TX_COMPL_IND` 的完成 ID 数量不可能超过本地
+  同时在途的数据描述符数。
+- 原解析仅检查 count 非零和消息字节数足够；现在增加 `count <=
+  kDataTxSlots` 上限，拒绝不可能的完成条目数，避免异常 indication 触发
+  无意义的大循环。畸形计数在 `txQueueLock` 内更新 mismatch 统计并退出，
+  不触碰任何 TX slot/DMA 所有权。
+- 正常完成仍逐 ID 精确匹配 owned slot；只有匹配成功才清除该 slot 的
+  owned 并递减 pending。重复、过期或未知 ID 只计 mismatch，不会释放其他
+  slot。管理帧与数据帧共用 TX ID 分配器，仍只在完成事件确认后允许复用。
+- 修改文件：`refport/itlwm/itlwm/hal_ath10k/Ath10kHal.cpp`。
+  本轮未改变 DMA 回收策略；未执行本机编译、单测或硬件验证。
