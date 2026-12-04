@@ -56,9 +56,10 @@ static_assert(kWmiVdevDeleteCmdId == kWmiVdevStoppedEventId,
 //   stage==1: htcWriteLE32(f+8,0x5002); htcWriteLE16(f+12,4); htcWriteLE16(f+14,87);
 //   f[0]=wmiEndpoint; f[1]=1; f[5]=stage+2=3; f+2 = bytes-8 = 12
 //
-// 这一条夹在 VDEV_CREATE 与 ECHO 之间，本项目此前**从未发送过**
-// （代码里只有注释），导致紧随其后的 ECHO 屏障永远没有回包、
-// HTT 服务建立不起来（htt-version-received 长期为 0）。
+// 该 helper 仅保留作协议取证，不属于当前启动序列。Linux v6.12
+// WMI_TLV_CMD 枚举确认 0x5002 是 VDEV_DELETE；它不是一个通用 INIT
+// stage。曾在 VDEV_CREATE 后试发该命令，真机上 CE3 不再消费并触发固件断言，
+// 因此该实验已撤回，生产启动路径不得调用它。
 // ---------------------------------------------------------------------------
 static constexpr UInt32 kWmiStage1CmdId = kWmiVdevDeleteCmdId; // experimental VDEV_DELETE
 static constexpr UInt16 kWmiTagStage1Params = 87;
