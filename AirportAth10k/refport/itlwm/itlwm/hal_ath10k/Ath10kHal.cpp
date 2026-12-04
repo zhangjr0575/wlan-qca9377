@@ -3740,6 +3740,19 @@ wmiPumpOnceBody(bool &gotEvent, bool *ce1BudgetExhausted)
     if (!sampleFirmwareIndicator())
         return false;
 
+    // Connection callbacks cannot mutate the A-MSDU accumulator directly:
+    // they may run outside the WMI pump. Consume their reset request here,
+    // under the single RX owner, before retrying queued PADDR entries.
+    bool resetRxAmsdu = false;
+    if (wmiPumpStateLock) {
+        IOSimpleLockLock(wmiPumpStateLock);
+        resetRxAmsdu = rxAmsduResetPending;
+        rxAmsduResetPending = false;
+        IOSimpleLockUnlock(wmiPumpStateLock);
+    }
+    if (resetRxAmsdu)
+        discardPendingRxAmsduGroup();
+
     // Retry buffers returned by explicit PADDR before DONE became visible.
     // This executes inside the WMI pump's serialized ownership gate.
     retryPendingRxPaddr();
@@ -9990,6 +10003,16 @@ int Ath10kHal::
 handleNewState(struct ieee80211com *ic, enum ieee80211_state nstate, int arg)
 {
     if (nstate == IEEE80211_S_SCAN) {
+        // A partial PADDR A-MSDU belongs to the previous association attempt.
+        // Do not mutate the RX-owned accumulator from this callback context;
+        // request a reset that the serialized WMI pump consumes before its
+        // next queued PADDR retry/dispatch.
+        if (!shuttingDown && wmiPumpStateLock) {
+            IOSimpleLockLock(wmiPumpStateLock);
+            rxAmsduResetPending = true;
+            IOSimpleLockUnlock(wmiPumpStateLock);
+        }
+
         // 上一次连接尝试被 net80211 回退到 SCAN（关联超时/被拒）：
         // 必须复位本次尝试的状态，否则 joinTriggered 会永久为 true，
         // 开机后只能试一次（真机 M1d33 连点多次全是 "kick-ignored-already"）。
