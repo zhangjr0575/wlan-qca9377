@@ -186,7 +186,7 @@ ioreg -l -p IOService | grep -A650 'pci168c,42' | grep 'Ath10k'
 - 重大设计/移植计划更新到 `docs/m3-port-plan.md`。
 - 测试脚本只保留当前 frontier；已调通点封装进 `prepare`。
 - 部署/回滚命令写入文档。
-- 交付前运行 `make check` 和 `make check-refs`。
+- 交付前运行 `make check` 和对应专项测试；`make check-refs` 不属于交付门禁，仅在主动审计外部参考副本时选用。
 
 ## 10. 当前下一步
 
