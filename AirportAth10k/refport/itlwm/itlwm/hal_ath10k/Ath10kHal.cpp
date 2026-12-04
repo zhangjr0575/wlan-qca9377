@@ -7137,7 +7137,7 @@ pumpCE1PeerMapRaw(bool &gotPacket)
     if (creditError) {
         wmiParseError = creditError;
         wmiEventStatus = "ce1-credit-invalid";
-        IOLog("Ath10kHal: raw CE1 trailer INVALID reason=%s bytes=%u\\n",
+        IOLog("Ath10kHal: raw CE1 trailer INVALID reason=%s bytes=%u\n",
               creditError, bytes);
         return false;
     }
