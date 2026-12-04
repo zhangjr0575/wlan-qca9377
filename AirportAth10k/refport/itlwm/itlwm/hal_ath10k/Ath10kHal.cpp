@@ -8204,6 +8204,7 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rx-paddr-snap-llc-drops", rxPaddrSnapLlcDrops);
     publishNumber(service, "ath10k-rx-paddr-non-standalone-drops", rxPaddrNonStandaloneDrops);
     publishNumber(service, "ath10k-rx-paddr-fragment-indications", rxPaddrFragmentInds);
+    publishNumber(service, "ath10k-rx-paddr-fragment-drops", rxPaddrFragmentDrops);
     publishNumber(service, "ath10k-rx-paddr-offload-indications", rxPaddrOffloadInds);
     publishNumber(service, "ath10k-rx-paddr-offload-drops", rxPaddrOffloadDrops);
     publishNumber(service, "ath10k-rx-frag-indications", rxFragIndications);
@@ -11048,8 +11049,10 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
     // Count firmware-returned MSDUs once per indication, not on each worker
     // retry (a not-DONE head may be examined by several RX pump iterations).
     rxPaddrMsdus += count;
-    if (indication.fragment)
+    if (indication.fragment) {
         ++rxPaddrFragmentInds;
+        rxPaddrFragmentDrops += count;
+    }
     if (indication.offload) {
         ++rxPaddrOffloadInds;
         rxPaddrOffloadDrops += count;
@@ -11077,8 +11080,9 @@ serviceHttRxPaddr(const UInt8 *f, UInt32 bytes)
             return;
         }
         ids[n] = static_cast<UInt16>(id);
-        const UInt8 status = Ath10k::rxPaddrEntryDiscarded(
-            indication.offload, entry.firmwareDescriptor) ? 8u : 1u;
+        const UInt8 status = Ath10k::rxPaddrEntryUnsupported(
+            indication.offload, indication.fragment,
+            entry.firmwareDescriptor) ? 8u : 1u;
         work[n] = {static_cast<UInt16>(id), status, entry.msduLength,
                    indication.peerId, indication.vdevId, indication.tid,
                    n + 1u == count};
@@ -12794,7 +12798,7 @@ attach(IOPCIDevice *device)
     rxPaddrInds = rxPaddrMsdus = 0;
     rxPaddrRawDrops = rxPaddrSnapLlcDrops = 0;
     rxPaddrNonStandaloneDrops = 0;
-    rxPaddrFragmentInds = 0;
+    rxPaddrFragmentInds = rxPaddrFragmentDrops = 0;
     rxPaddrOffloadInds = rxPaddrOffloadDrops = 0;
     rxFragIndications = rxFragUnsupportedDrops = 0;
     rxPaddrOwnershipErrors = rxPaddrNotDone = rxPaddrRecycled = 0;

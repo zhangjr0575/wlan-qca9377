@@ -260,6 +260,16 @@ inline bool rxPaddrEntryDiscarded(bool indicationOffload,
     return indicationOffload || (firmwareDescriptor & 0x01u) != 0;
 }
 
+// Fragment-marked PADDR indications require PN continuity and multicast
+// destination validation before decrypted MPDUs can reach net80211. Until
+// the HAL implements those checks, fail closed for the entire indication.
+inline bool rxPaddrEntryUnsupported(bool indicationOffload,
+                                    bool indicationFragment,
+                                    uint8_t firmwareDescriptor) {
+    return indicationOffload || indicationFragment ||
+           (firmwareDescriptor & 0x01u) != 0;
+}
+
 // Explicit PADDR indication header parser. The fragment bit belongs to the
 // indication header (byte 9), while discard is carried per address entry.
 inline bool parseRXPaddrHeader(const uint8_t *frame, uint32_t bytes,

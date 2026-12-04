@@ -119,6 +119,11 @@ void testRxPaddrDiscardDecision() {
     CHECK(!Ath10k::rxPaddrEntryDiscarded(false, 0x02));
     CHECK(Ath10k::rxPaddrEntryDiscarded(true, 0x00));
     CHECK(Ath10k::rxPaddrEntryDiscarded(true, 0x01));
+
+    CHECK(!Ath10k::rxPaddrEntryUnsupported(false, false, 0x00));
+    CHECK(Ath10k::rxPaddrEntryUnsupported(false, true, 0x00));
+    CHECK(Ath10k::rxPaddrEntryUnsupported(true, false, 0x00));
+    CHECK(Ath10k::rxPaddrEntryUnsupported(false, false, 0x01));
 }
 
 void testRxDecapFormat() {
