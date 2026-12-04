@@ -11382,8 +11382,17 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
             IOLog("Ath10kHal: 管理帧完成事件报错 status=%u retry=%u\n",
                   httTxStatus, mgmtRetryCount);
         }
+        const bool retryConnectionCleanup = connectionCleanupBlocked;
         if (txQueueLock)
             IOLockUnlock(txQueueLock);
+        // A completion may release the last DMA owner that previously blocked
+        // connection teardown. Retry it on the serialized join worker rather
+        // than issuing WMI teardown commands from the CE1 completion context.
+        if (retryConnectionCleanup && !shuttingDown) {
+            cleanupPending = true;
+            if (joinWorkCall)
+                thread_call_enter(joinWorkCall);
+        }
         // 在途帧已回收，继续排空队列
         serviceMgmtQueue();
         serviceDataQueue();
@@ -11469,8 +11478,16 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
                 ++httTxCompletionMismatch;
         }
         ++dataTxAsyncCompletions;
+        const bool retryConnectionCleanup = connectionCleanupBlocked;
         if (txQueueLock)
             IOLockUnlock(txQueueLock);
+        // Data TX completion can be the final outstanding owner preventing
+        // a previously deferred VDEV/peer cleanup from completing.
+        if (retryConnectionCleanup && !shuttingDown) {
+            cleanupPending = true;
+            if (joinWorkCall)
+                thread_call_enter(joinWorkCall);
+        }
         scheduleTxService();
         return;
     }
