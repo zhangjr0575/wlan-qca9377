@@ -7,6 +7,15 @@ struct PeerMapRecord { uint8_t vdevId = 0xff; uint8_t mac[6] = {}; };
 enum class PeerMapInsertResult : uint8_t { Added, Duplicate, InvalidId, Conflict, Poisoned };
 enum class PeerMapRemoveResult : uint8_t { Removed, Unknown, InvalidId, Poisoned };
 
+// A peer delete is complete only after an owned pump has observed an empty
+// CE1/CE2 pass and the tracked peer is absent. Busy pump ownership or any RX
+// activity means the caller must keep draining instead of trusting a snapshot.
+inline bool peerDeleteCanComplete(bool peerStillMapped, bool pumpBusy,
+                                  bool rxActivity)
+{
+    return !peerStillMapped && !pumpBusy && !rxActivity;
+}
+
 // Fixed-size mirror of the firmware peer-id map. The caller serializes every
 // operation with its RX/TX state lock; this helper performs no allocation.
 template <uint32_t MaxPeerIds>

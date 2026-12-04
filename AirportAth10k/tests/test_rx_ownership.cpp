@@ -219,6 +219,12 @@ void testRxAMSDUGroup() {
 }
 
 void testPeerMapTracker() {
+    CHECK(Ath10k::peerDeleteCanComplete(false, false, false));
+    CHECK(!Ath10k::peerDeleteCanComplete(true, false, false));
+    CHECK(!Ath10k::peerDeleteCanComplete(false, true, false));
+    CHECK(!Ath10k::peerDeleteCanComplete(false, false, true));
+    CHECK(!Ath10k::peerDeleteCanComplete(true, true, true));
+
     using Insert = Ath10k::PeerMapInsertResult;
     using Remove = Ath10k::PeerMapRemoveResult;
     Ath10k::PeerMapTracker<8> peers;

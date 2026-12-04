@@ -7255,7 +7255,6 @@ waitForPeerUnmapReply(const UInt8 *mac, UInt8 vdevId, UInt32 timeoutMs)
     for (;;) {
         IOLockLock(txQueueLock);
         const bool poisoned = peerMapTracker.poisoned();
-        const bool stillMapped = peerMapTracker.hasMac(mac, vdevId);
         IOLockUnlock(txQueueLock);
         if (poisoned) { joinStatus = "peer-map-tracker-poisoned"; return false; }
         if (shuttingDown) return false;
@@ -7269,15 +7268,12 @@ waitForPeerUnmapReply(const UInt8 *mac, UInt8 vdevId, UInt32 timeoutMs)
             joinStatus = "peer-unmap-pump-failed";
             return false;
         }
-        if (pumpBusy) {
-            IOSleep(1);
-            continue;
-        }
-        if (!gotEvent) {
+        if (!pumpBusy && !gotEvent) {
             IOLockLock(txQueueLock);
             const bool stillMappedAfterIdle = peerMapTracker.hasMac(mac, vdevId);
             IOLockUnlock(txQueueLock);
-            if (!stillMappedAfterIdle)
+            if (Ath10k::peerDeleteCanComplete(stillMappedAfterIdle,
+                                              pumpBusy, gotEvent))
                 return true;
         }
         UInt64 now = 0;
