@@ -955,6 +955,8 @@ public:
     void   joinLockRelease();
     void   markConnectionCleanupPending();
     bool   takeConnectionCleanupPending();
+    void   scheduleJoinWork();
+    void   cancelJoinWork();
     void   noteJoinStatus();
     // 重入保护：net80211 处理 EAPOL #3 时会回调 ath_set_key → WMI 提交 → 泵 CE1，
     // 该泵可能再次给出数据帧。若直接递归 ieee80211_input，会打断正在进行的

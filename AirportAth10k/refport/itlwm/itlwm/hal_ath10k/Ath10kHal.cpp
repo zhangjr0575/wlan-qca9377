@@ -6637,6 +6637,77 @@ takeConnectionCleanupPending()
     return pending;
 }
 
+// Allocate, publish and enter the single ONCE worker under stateQueueLock.
+// This closes the race where two producers observed a null handle and created
+// independent workers, and it serializes thread_call_enter against detach.
+void Ath10kHal::
+scheduleJoinWork()
+{
+    if (!stateQueueLock) {
+        joinStatus = "state-queue-lock-unavailable";
+        return;
+    }
+
+    IOSimpleLockLock(stateQueueLock);
+    if (shuttingDown) {
+        IOSimpleLockUnlock(stateQueueLock);
+        return;
+    }
+    if (joinWorkCall) {
+        thread_call_enter(joinWorkCall);
+        IOSimpleLockUnlock(stateQueueLock);
+        return;
+    }
+    IOSimpleLockUnlock(stateQueueLock);
+
+    thread_call_t candidate = thread_call_allocate_with_options(
+        joinWorkEntry, this, THREAD_CALL_PRIORITY_USER, THREAD_CALL_OPTIONS_ONCE);
+    if (!candidate) {
+        joinStatus = "join-worker-unavailable";
+        return;
+    }
+
+    bool scheduled = false;
+    IOSimpleLockLock(stateQueueLock);
+    if (!shuttingDown) {
+        if (!joinWorkCall) {
+            joinWorkCall = candidate;
+            candidate = nullptr;
+        }
+        if (joinWorkCall) {
+            thread_call_enter(joinWorkCall);
+            scheduled = true;
+        }
+    }
+    IOSimpleLockUnlock(stateQueueLock);
+
+    if (candidate)
+        thread_call_free(candidate);
+    if (!scheduled && !shuttingDown)
+        joinStatus = "join-worker-unavailable";
+}
+
+// Detach removes the handle under the same lock used by scheduleJoinWork(),
+// then waits outside the spin lock for any running callback.
+void Ath10kHal::
+cancelJoinWork()
+{
+    thread_call_t call = nullptr;
+    if (stateQueueLock) {
+        IOSimpleLockLock(stateQueueLock);
+        call = joinWorkCall;
+        joinWorkCall = nullptr;
+        IOSimpleLockUnlock(stateQueueLock);
+    } else {
+        call = joinWorkCall;
+        joinWorkCall = nullptr;
+    }
+    if (call) {
+        thread_call_cancel_wait(call);
+        thread_call_free(call);
+    }
+}
+
 // join-status 会被后续事件覆盖（历史上多次因此丢现场）。
 // 1 Hz 采样一次，只要发生变化就记进环形历史。
 void Ath10kHal::
@@ -9561,11 +9632,7 @@ handleNewState(struct ieee80211com *ic, enum ieee80211_state nstate, int arg)
         if (vdevStartIssued || vdevStarted || peerCreateIssued ||
             peerCreated || peerCacheUsed || peerMapped) {
             markConnectionCleanupPending();
-            if (joinWorkCall ||
-                (joinWorkCall = thread_call_allocate_with_options(
-                    joinWorkEntry, this, THREAD_CALL_PRIORITY_USER,
-                    THREAD_CALL_OPTIONS_ONCE)) != nullptr)
-                thread_call_enter(joinWorkCall);
+            scheduleJoinWork();
         }
 
         // 全信道扫描由固件一次完成，这里只切状态并把重活排到 thread_call。
@@ -9656,15 +9723,7 @@ enqueueNewState(enum ieee80211_state nstate, int arg)
     pendingStates.push(static_cast<int>(nstate), arg);   // 满则丢最旧（策略层已测）
     IOSimpleLockUnlock(stateQueueLock);
 
-    if (!joinWorkCall) {
-        joinWorkCall = thread_call_allocate_with_options(joinWorkEntry, this,
-                                                         THREAD_CALL_PRIORITY_USER,
-                                                         THREAD_CALL_OPTIONS_ONCE);
-    }
-    if (joinWorkCall)
-        thread_call_enter(joinWorkCall);
-    else
-        joinStatus = "join-worker-unavailable";
+    scheduleJoinWork();
 }
 
 void Ath10kHal::
@@ -11416,8 +11475,7 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
         // than issuing WMI teardown commands from the CE1 completion context.
         if (retryConnectionCleanup && !shuttingDown) {
             markConnectionCleanupPending();
-            if (joinWorkCall)
-                thread_call_enter(joinWorkCall);
+            scheduleJoinWork();
         }
         // 在途帧已回收，继续排空队列
         serviceMgmtQueue();
@@ -11511,8 +11569,7 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
         // a previously deferred VDEV/peer cleanup from completing.
         if (retryConnectionCleanup && !shuttingDown) {
             markConnectionCleanupPending();
-            if (joinWorkCall)
-                thread_call_enter(joinWorkCall);
+            scheduleJoinWork();
         }
         scheduleTxService();
         return;
@@ -12624,11 +12681,7 @@ detach(IOPCIDevice *device)
         thread_call_free(txCall);
         txCall = nullptr;
     }
-    if (joinWorkCall) {
-        thread_call_cancel_wait(joinWorkCall);
-        thread_call_free(joinWorkCall);
-        joinWorkCall = nullptr;
-    }
+    cancelJoinWork();
 
     // 拆除前恢复 host PCIe ASPM 设置；target 若持有 DMA ring，随后保持在全局复位中。
     restoreASPM();
@@ -12713,12 +12766,8 @@ releaseAll()
         thread_call_free(txCall);
         txCall = nullptr;
     }
-    if (joinWorkCall) {
-        // 必须等 worker 真正退出再释放锁/缓冲，否则它会踩到已释放的内存
-        thread_call_cancel_wait(joinWorkCall);
-        thread_call_free(joinWorkCall);
-        joinWorkCall = nullptr;
-    }
+    // 必须等 worker 真正退出再释放锁/缓冲，否则它会踩到已释放的内存
+    cancelJoinWork();
     if (joinLock) {
         IOLockFree(joinLock);
         joinLock = nullptr;
