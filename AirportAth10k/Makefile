@@ -2,10 +2,10 @@
 #
 # AirportAth10k 构建入口。
 #
-# 开发期通过 REF_ROOT 引用两个只读参考项目：
-#   - Ath10kMac/MacKernelSDK  （内核 SDK）
-#   - itlwm/include           （IO80211 私有头文件）
-# 发布前应把 MacKernelSDK 作为 submodule、把 IO80211 头文件按目标 SDK 重新生成。
+# 外部 Ath10kMac/ 与 itlwm/ 项目本体仅供只读参考，不在此构建。
+# 本项目会使用独立的 MacKernelSDK 产物及本项目 refport/ 下的移植源码；
+# IO80211_INCLUDE 仅用于 legacy ABI 骨架目标所需的头文件搜索路径。
+# 参考目录完整性审计是可选操作，不属于任何构建目标或 make check。
 
 PROJ_ROOT := $(shell pwd)
 REF_ROOT  ?= ..
@@ -155,7 +155,7 @@ help:
 	@echo "  make check-production 仅构建并检查正式 Sequoia 生产产物"
 	@echo "  make tests      构建并运行宿主机单元测试"
 	@echo "  make firmware   校验固件/board 并生成 manifest + payload 头文件"
-	@echo "  make check-refs 校验 Ath10kMac/itlwm 未被修改"
+	@echo "  make check-refs 可选：审计外部参考目录完整性（不参与构建/测试）"
 	@echo "  make clean      删除 build/（需要确认）"
 
 kext: check-sdk check-io80211 $(KEXT_BIN)
