@@ -325,6 +325,8 @@ private:
     // 运行期 RX 泵：连接/关联期间持续收 WMI 事件与 HTT 消息
     void startRxPump();
     void runRxPump();
+    void cancelRxPump();
+    bool rxPumpIsRunning();
     static void rxPumpEntry(thread_call_param_t param0, thread_call_param_t param1);
     // 连接命令链：VDEV_START → PEER_CREATE → PEER_ASSOC（进 AUTH 时）
     bool runJoinPrepare();
@@ -1171,7 +1173,8 @@ public:
     bool   httTxOwned, httTxComplete;
     UInt32 httTxStatus;
     UInt8  mgmtTxSeq;                      // 管理帧 HTT 描述符序号
-    bool   rxPumpRunning;
+    bool   rxPumpRunning;                 // protected by stateQueueLock
+    bool   rxPumpRestartPending;           // start request observed while pump is exiting
     bool   feedingFrames;                   // feedStagedScanFrames 重入保护
     bool   joinTriggerPending;              // 待触发的 end_scan（选 BSS → AUTH）
     bool   joinTriggered;                   // 本次连接请求已经触发过 end_scan

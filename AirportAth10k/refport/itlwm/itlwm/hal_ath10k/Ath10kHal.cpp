@@ -6301,7 +6301,7 @@ scanTick()
     // M1d43：运行期 RX 泵是有界的（空闲约 10 分钟会自行退出）。一旦进入
     // AUTH/ASSOC/RUN 而泵已经退出，数据帧（含 EAPOL #3）就再也没人取，
     // 四步握手会永远停住。这里做兜底重启（幂等，泵在跑时直接返回）。
-    if (ic.ic_state >= IEEE80211_S_AUTH && !rxPumpRunning)
+    if (ic.ic_state >= IEEE80211_S_AUTH && !rxPumpIsRunning())
         startRxPump();
 
     // M1d95：关联响应丢失时，只重发**原始关联请求**，不重跑整条连接链。
@@ -8447,7 +8447,7 @@ publishScanResultsProperties()
         snprintf(buf, sizeof(buf), "0x%08x", (unsigned)(uintptr_t)(ItlHalService *)this);
         publishString(service, "ath10k-hal-this-ptr", buf);
     }
-    publishNumber(service, "ath10k-rx-pump-running", rxPumpRunning ? 1 : 0);
+    publishNumber(service, "ath10k-rx-pump-running", rxPumpIsRunning() ? 1 : 0);
     publishNumber(service, "ath10k-rx-pump-events", rxPumpEvents);
     publishNumber(service, "ath10k-rx-pump-errors", rxPumpErrors);
     // WCL / net80211 侧的连接意图（判断"点了网络但驱动没看到"用）
@@ -11617,29 +11617,100 @@ rxPumpEntry(thread_call_param_t param0, thread_call_param_t)
 void Ath10kHal::
 startRxPump()
 {
-    if (!joinEnabled || shuttingDown || !attached)
+    if (!joinEnabled || !stateQueueLock)
         return;
-    if (rxPumpRunning)
+
+    IOSimpleLockLock(stateQueueLock);
+    if (shuttingDown || !attached) {
+        IOSimpleLockUnlock(stateQueueLock);
         return;
-    if (!rxCall) {
-        rxCall = thread_call_allocate_with_options(rxPumpEntry, this,
-                                                   THREAD_CALL_PRIORITY_USER,
-                                                   THREAD_CALL_OPTIONS_ONCE);
-        if (!rxCall) {
-            joinStatus = "rx-pump-thread-unavailable";
-            return;
+    }
+    if (rxPumpRunning) {
+        // Preserve a new AUTH/RUN start request that races the current pump's
+        // exit. The exiting worker will re-enter its ONCE call if still needed.
+        rxPumpRestartPending = true;
+        IOSimpleLockUnlock(stateQueueLock);
+        return;
+    }
+    if (rxCall) {
+        thread_call_enter(rxCall);
+        IOSimpleLockUnlock(stateQueueLock);
+        return;
+    }
+    IOSimpleLockUnlock(stateQueueLock);
+
+    thread_call_t candidate = thread_call_allocate_with_options(
+        rxPumpEntry, this, THREAD_CALL_PRIORITY_USER, THREAD_CALL_OPTIONS_ONCE);
+    if (!candidate) {
+        joinStatus = "rx-pump-thread-unavailable";
+        return;
+    }
+
+    IOSimpleLockLock(stateQueueLock);
+    if (!shuttingDown && attached && joinEnabled) {
+        if (rxPumpRunning) {
+            rxPumpRestartPending = true;
+        } else {
+            if (!rxCall) {
+                rxCall = candidate;
+                candidate = nullptr;
+            }
+            if (rxCall)
+                thread_call_enter(rxCall);
         }
     }
-    thread_call_enter(rxCall);
+    IOSimpleLockUnlock(stateQueueLock);
+
+    if (candidate)
+        thread_call_free(candidate);
+}
+
+bool Ath10kHal::
+rxPumpIsRunning()
+{
+    if (!stateQueueLock)
+        return false;
+    IOSimpleLockLock(stateQueueLock);
+    const bool running = rxPumpRunning;
+    IOSimpleLockUnlock(stateQueueLock);
+    return running;
+}
+
+void Ath10kHal::
+cancelRxPump()
+{
+    thread_call_t call = nullptr;
+    if (stateQueueLock) {
+        IOSimpleLockLock(stateQueueLock);
+        call = rxCall;
+        rxCall = nullptr;
+        rxPumpRestartPending = false;
+        IOSimpleLockUnlock(stateQueueLock);
+    } else {
+        call = rxCall;
+        rxCall = nullptr;
+        rxPumpRestartPending = false;
+    }
+    if (call) {
+        thread_call_cancel_wait(call);
+        thread_call_free(call);
+    }
 }
 
 void Ath10kHal::
 runRxPump()
 {
-    if (rxPumpRunning) {
+    if (!stateQueueLock)
+        return;
+    IOSimpleLockLock(stateQueueLock);
+    if (shuttingDown || !attached || rxPumpRunning) {
+        if (rxPumpRunning)
+            rxPumpRestartPending = true;
+        IOSimpleLockUnlock(stateQueueLock);
         return;
     }
     rxPumpRunning = true;
+    IOSimpleLockUnlock(stateQueueLock);
     UInt32 idleLoops = 0;
     while (!shuttingDown && ic.ic_state >= IEEE80211_S_AUTH) {
         bool gotEvent = false;
@@ -11670,7 +11741,15 @@ runRxPump()
         // 把这一轮收到的管理帧（auth/assoc/deauth）喂进 net80211
         feedStagedScanFrames();
     }
+
+    IOSimpleLockLock(stateQueueLock);
     rxPumpRunning = false;
+    const bool restart = rxPumpRestartPending && !shuttingDown && attached &&
+                         joinEnabled && ic.ic_state >= IEEE80211_S_AUTH && rxCall;
+    rxPumpRestartPending = false;
+    if (restart)
+        thread_call_enter(rxCall);
+    IOSimpleLockUnlock(stateQueueLock);
 }
 
 // 管理帧超时只触发 DMA 保留/事件补泵；数据帧也绝不按时间回收 DMA。
@@ -12401,6 +12480,7 @@ attach(IOPCIDevice *device)
     httTxStatus = 0;
     httSeq = 0;
     rxPumpRunning = false;
+    rxPumpRestartPending = false;
     feedingFrames = false;
     joinTriggerPending = false;
     joinTriggered = false;
@@ -12655,17 +12735,12 @@ detach(IOPCIDevice *device)
     }
     stopScanTimer();
 
-    if (rxCall) {
-        // M1d103：RX 泵会访问 wmiRxBuffer / CE2 环。必须等它真正退出后
-        // 才能走到 releaseAll()；M1d102 的 panic 正是这里只 cancel 不 wait，
-        // releaseAll() 释放 DMA 后泵线程仍在 syncFromDevice()。
-        thread_call_cancel_wait(rxCall);
-        thread_call_free(rxCall);
-        rxCall = nullptr;
-    }
-    for (UInt32 i = 0; i < 500 && rxPumpRunning; ++i)
+    // RX pump owns WMI/CE2 DMA state. Remove its call handle under the
+    // scheduling lock, then cancel/wait outside the lock before releasing DMA.
+    cancelRxPump();
+    for (UInt32 i = 0; i < 500 && rxPumpIsRunning(); ++i)
         IOSleep(10);
-    if (rxPumpRunning) {
+    if (rxPumpIsRunning()) {
         // Fail closed：宁可泄漏本次 detach 的资源，也不能释放泵正在使用的 DMA。
         IOLog("Ath10kHal: detach aborted RX-pump still running; DMA not released\n");
         return;
