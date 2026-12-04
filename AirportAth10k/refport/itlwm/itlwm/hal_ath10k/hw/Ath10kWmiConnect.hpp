@@ -21,8 +21,13 @@
 namespace Ath10k {
 
 // ---- 连接相关命令 ID ----
+// WMI_TLV_CMD namespace IDs. These are distinct from the event namespace:
+// the numeric value 0x5002 is VDEV_DELETE here, but VDEV_STOPPED in the
+// WMI_TLV_EV namespace.
+static constexpr UInt32 kWmiVdevDeleteCmdId     = 0x5002;
 static constexpr UInt32 kWmiVdevStartCmdId      = 0x5003;
 static constexpr UInt32 kWmiVdevUpCmdId         = 0x5005;
+static constexpr UInt32 kWmiVdevStopCmdId       = 0x5006;
 static constexpr UInt32 kWmiPeerCreateCmdId     = 0x6001;
 static constexpr UInt32 kWmiPeerAuthorizeCmdId  = 0x6004;
 static constexpr UInt32 kWmiPeerAssocCmdId      = 0x6005;
@@ -30,7 +35,10 @@ static constexpr UInt32 kWmiPeerAssocCmdId      = 0x6005;
 // M1d53：VDEV_START 的响应事件（参考实现把它当作 startReply 门禁）。
 // 少了这一步，认证帧会被固件接受但不上空口（真机 M1d52 现象）。
 static constexpr UInt32 kWmiVdevStartRespEventId = 0x5001;
+// WMI_TLV_EV namespace IDs (not WMI command IDs).
 static constexpr UInt32 kWmiVdevStoppedEventId = 0x5002; // WMI_TLV_VDEV_STOPPED_EVENTID
+static_assert(kWmiVdevDeleteCmdId == kWmiVdevStoppedEventId,
+              "command and event namespaces intentionally reuse 0x5002");
 
 // ---------------------------------------------------------------------------
 // WMI ECHO（20 字节）—— 屏障命令
@@ -52,7 +60,7 @@ static constexpr UInt32 kWmiVdevStoppedEventId = 0x5002; // WMI_TLV_VDEV_STOPPED
 // （代码里只有注释），导致紧随其后的 ECHO 屏障永远没有回包、
 // HTT 服务建立不起来（htt-version-received 长期为 0）。
 // ---------------------------------------------------------------------------
-static constexpr UInt32 kWmiStage1CmdId = 0x5002;
+static constexpr UInt32 kWmiStage1CmdId = kWmiVdevDeleteCmdId; // experimental VDEV_DELETE
 static constexpr UInt16 kWmiTagStage1Params = 87;
 static constexpr UInt32 kWmiStage1Bytes = 20;
 
@@ -142,7 +150,7 @@ inline UInt32 buildWmiVdevStop(UInt8 *f, UInt32 capacity, UInt8 endpoint, UInt8 
     htcZero(f, 20);
     f[0] = endpoint; f[1] = 1; f[5] = seq;
     htcWriteLE16(f + 2, 12);
-    htcWriteLE32(f + 8, 0x5006);
+    htcWriteLE32(f + 8, kWmiVdevStopCmdId);
     htcWriteLE16(f + 12, 4);
     htcWriteLE16(f + 14, 93);
     return 20;

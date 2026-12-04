@@ -4691,13 +4691,14 @@ runWMIEchoBarrier()
     // 真机 M1d73：加上这条命令后，CE3 读索引不再推进 →
     // `wmiTxConsumed` 恒为 false → 下一条 WMI 被 `uncertain-previous` 拦下
     // （echo 因此超时），随后固件断言（firmware-crash=1）。
-    // 说明 0x5002 在我们这个阶段发送是不安全的：
-    // 它在 WMI TLV 里是 VDEV_STOP 一类语义，紧接 VDEV_CREATE 之后发送
-    // 会让固件进入未定义状态。
+    // WMI command IDs and event IDs use separate namespaces. In the command
+    // namespace, 0x5002 is VDEV_DELETE (not VDEV_STOP, whose ID is 0x5006);
+    // in the event namespace, 0x5002 is VDEV_STOPPED. The experimental stage-1
+    // builder emitted VDEV_DELETE immediately after VDEV_CREATE, which is why
+    // that experiment remains disabled here.
     //
-    // 后续若要补这一步，必须先在参考实现里确认它的**确切语义与前置条件**
-    // （Ath10kRxSetup.hpp:64 只给了字节，没有说明语义），
-    // 并通过独立的离线判据证明它不会打断 CE3 流水线。
+    // Any future stage-1 experiment must first establish the firmware state
+    // transition and validate it independently before changing CE3 order.
 
     // M1d77：echo 的 HTC 序列号按参考实现显式指定。
     //
@@ -7109,10 +7110,10 @@ waitForVdevStartReply(UInt32 timeoutMs)
 bool Ath10kHal::
 waitForVdevStopReply(UInt32 timeoutMs)
 {
-    if (vdevStopReplied)
-        return true;
     if (!vdevStopIssued || timeoutMs == 0)
         return false;
+    if (vdevStopReplied)
+        return true;
 
     UInt64 start = 0;
     absolutetime_to_nanoseconds(mach_absolute_time(), &start);
@@ -7792,9 +7793,9 @@ runJoinPrepareLocked()
     }
     if (joinStage == 0) {
         // 参考实现：新连接前先删除上一轮 peer/vdev，避免残留状态。
-        if (vdevStartIssued || vdevStarted || peerCreateIssued ||
-            peerCreated || peerCacheUsed || peerMapped || peerDeleteAwaitingUnmap ||
-            dataTxPending > 0) {
+        if (vdevStartIssued || vdevStarted || vdevStopIssued ||
+            peerCreateIssued || peerCreated || peerCacheUsed || peerMapped ||
+            peerDeleteAwaitingUnmap || dataTxPending > 0) {
             if (!cleanupPreviousConnection()) {
                 IOLog("Ath10kHal: 上一轮 PEER/VDEV 或 TX DMA 清理未完成，取消新连接准备\n");
                 return false;
