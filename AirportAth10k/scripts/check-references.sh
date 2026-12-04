@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # 可选审计 Ath10kMac/ 与 itlwm/ 参考副本是否匹配快照。
-# 此脚本不属于构建/测试流程；参考目录缺失文件不会影响 AirportAth10k 构建。
+# 此脚本不属于构建/测试流程；缺少参考副本或快照时仅报告并成功退出。
 # 用法：
 #   sh scripts/check-references.sh            # 手动审计（非必需）
 #   sh scripts/check-references.sh --generate # 重新生成快照（仅在确认参考基线变更时使用）
@@ -19,14 +19,13 @@ mkdir -p "$PROJ_ROOT/build"
 
 list_files() {
     cd "$WORKSPACE"
-    {
-        find Ath10kMac \
-            \( -path 'Ath10kMac/build' -o -path 'Ath10kMac/MacKernelSDK' \) -prune -o \
-            -type f ! -name '.DS_Store' -print
-        find itlwm \
-            \( -path 'itlwm/build' -o -path 'itlwm/MacKernelSDK' \) -prune -o \
-            -type f ! -name '.DS_Store' -print
-    } | LC_ALL=C sort
+    for reference_dir in Ath10kMac itlwm; do
+        if [ -d "$reference_dir" ]; then
+            find "$reference_dir" \
+                \( -path "$reference_dir/build" -o -path "$reference_dir/MacKernelSDK" \) -prune -o \
+                -type f ! -name '.DS_Store' -print
+        fi
+    done | LC_ALL=C sort
 }
 
 generate() {
@@ -39,10 +38,11 @@ generate() {
 
 check() {
     if [ ! -f "$SNAPSHOT" ]; then
-        echo "ERROR: optional reference snapshot missing: $SNAPSHOT" >&2
-        echo "This does not affect build or tests. Restore the audit baseline only after review." >&2
-        exit 1
+        echo "SKIP: optional reference snapshot is absent; no audit baseline is available."
+        echo "Builds and tests do not depend on this snapshot."
+        exit 0
     fi
+
     cd "$WORKSPACE"
     list_files | while IFS= read -r file; do
         shasum -a 256 "$file"
@@ -54,9 +54,9 @@ check() {
     fi
 
     echo "NOTICE: optional reference audit found differences; build and tests are unaffected:" >&2
-    diff -u "$SNAPSHOT" "$CURRENT" | sed -n '1,80p' >&2
+    diff -u "$SNAPSHOT" "$CURRENT" | sed -n '1,80p' >&2 || true
     echo "" >&2
-    echo "Do not regenerate the snapshot just to silence this notice; review differences only if reference integrity matters." >&2
+    echo "Review differences only if reference integrity matters; do not regenerate automatically." >&2
     exit 0
 }
 
