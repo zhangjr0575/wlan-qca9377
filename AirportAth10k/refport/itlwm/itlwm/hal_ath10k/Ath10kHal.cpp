@@ -7124,6 +7124,7 @@ handlePeerMapMessage(const UInt8 *f, UInt32 bytes)
     const UInt16 id = Ath10k::htcReadLE16(f + 10);
     const UInt8 *mac = f + 12;
     bool duringDelete = false;
+    UInt32 mapCount = 0;
     Ath10k::PeerMapInsertResult result = Ath10k::PeerMapInsertResult::Poisoned;
     IOLockLock(txQueueLock);
     result = peerMapTracker.map(id, vdev, mac);
@@ -7149,6 +7150,7 @@ handlePeerMapMessage(const UInt8 *f, UInt32 bytes)
         duringDelete = peerDeleteAwaitingUnmap &&
             (peerDeleteVdevId == 0xff || peerDeleteVdevId == vdev) &&
             bcmp(peerDeleteMac, mac, 6) == 0;
+        mapCount = httPeerMapCount;
     } else {
         ++httPeerMapRejected;
     }
@@ -7156,7 +7158,7 @@ handlePeerMapMessage(const UInt8 *f, UInt32 bytes)
     if (result == Ath10k::PeerMapInsertResult::Added ||
         result == Ath10k::PeerMapInsertResult::Duplicate)
         IOLog("Ath10kHal: HTT PEER_MAP vdev=%u peer=%u (#%u)%s\n",
-              vdev, id, httPeerMapCount, duringDelete ? " during-delete" : "");
+              vdev, id, mapCount, duringDelete ? " during-delete" : "");
     else {
         joinStatus = "htt-peer-map-tracker-poisoned";
         IOLog("Ath10kHal: HTT PEER_MAP rejected vdev=%u peer=%u result=%u\n",
@@ -7239,7 +7241,9 @@ bool Ath10kHal::
 waitForPeerUnmapReply(const UInt8 *mac, UInt8 vdevId, UInt32 timeoutMs)
 {
     if (!mac || !txQueueLock) return false;
+    IOLockLock(txQueueLock);
     ++peerUnmapWaits;
+    IOLockUnlock(txQueueLock);
     UInt64 start = 0;
     absolutetime_to_nanoseconds(mach_absolute_time(), &start);
     for (;;) {
@@ -7258,7 +7262,9 @@ waitForPeerUnmapReply(const UInt8 *mac, UInt8 vdevId, UInt32 timeoutMs)
         UInt64 now = 0;
         absolutetime_to_nanoseconds(mach_absolute_time(), &now);
         if ((now - start) / 1000000ULL >= timeoutMs) {
+            IOLockLock(txQueueLock);
             ++peerUnmapTimeouts;
+            IOLockUnlock(txQueueLock);
             joinStatus = "peer-delete-unmap-timeout";
             IOLog("Ath10kHal: PEER_DELETE waiting for PEER_UNMAP timed out (%u ms)\n",
                   timeoutMs);
@@ -8333,15 +8339,30 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-scan-stop-ok", scanStopOk);
     publishNumber(service, "ath10k-peer-id", peerId);
     publishNumber(service, "ath10k-peer-vdev", peerVdevId);
-    publishNumber(service, "ath10k-peer-map-count", peerMapTracker.mappedCount());
-    publishNumber(service, "ath10k-peer-map-poisoned", peerMapTracker.poisoned() ? 1 : 0);
-    publishNumber(service, "ath10k-peer-map-rejected", httPeerMapRejected);
-    publishNumber(service, "ath10k-peer-unmap-count", httPeerUnmapCount);
-    publishNumber(service, "ath10k-peer-unmap-unknown", httPeerUnmapUnknown);
-    publishNumber(service, "ath10k-peer-unmap-waits", peerUnmapWaits);
-    publishNumber(service, "ath10k-peer-unmap-timeouts", peerUnmapTimeouts);
+    UInt32 peerMapCount = 0, peerMapRejected = 0, peerUnmapCount = 0;
+    UInt32 peerUnmapUnknown = 0, peerUnmapWaitCount = 0, peerUnmapTimeoutCount = 0;
+    bool peerMapPoisoned = false, peerDeletePending = false;
+    if (txQueueLock) {
+        IOLockLock(txQueueLock);
+        peerMapCount = peerMapTracker.mappedCount();
+        peerMapPoisoned = peerMapTracker.poisoned();
+        peerMapRejected = httPeerMapRejected;
+        peerUnmapCount = httPeerUnmapCount;
+        peerUnmapUnknown = httPeerUnmapUnknown;
+        peerUnmapWaitCount = peerUnmapWaits;
+        peerUnmapTimeoutCount = peerUnmapTimeouts;
+        peerDeletePending = peerDeleteAwaitingUnmap;
+        IOLockUnlock(txQueueLock);
+    }
+    publishNumber(service, "ath10k-peer-map-count", peerMapCount);
+    publishNumber(service, "ath10k-peer-map-poisoned", peerMapPoisoned ? 1 : 0);
+    publishNumber(service, "ath10k-peer-map-rejected", peerMapRejected);
+    publishNumber(service, "ath10k-peer-unmap-count", peerUnmapCount);
+    publishNumber(service, "ath10k-peer-unmap-unknown", peerUnmapUnknown);
+    publishNumber(service, "ath10k-peer-unmap-waits", peerUnmapWaitCount);
+    publishNumber(service, "ath10k-peer-unmap-timeouts", peerUnmapTimeoutCount);
     publishNumber(service, "ath10k-peer-delete-awaiting-unmap",
-                  peerDeleteAwaitingUnmap ? 1 : 0);
+                  peerDeletePending ? 1 : 0);
     publishNumber(service, "ath10k-peerassoc-prepare", joinPeerAssocPrepare ? 1 : 0);
     publishNumber(service, "ath10k-auth-frame-count", authFrameCount);
     publishNumber(service, "ath10k-auth-frame-len", authFrameLen);
