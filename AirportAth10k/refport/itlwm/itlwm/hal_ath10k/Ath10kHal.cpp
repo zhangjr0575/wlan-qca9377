@@ -7118,15 +7118,34 @@ pumpCE1PeerMapRaw(bool &gotPacket)
     const auto *f = reinterpret_cast<const UInt8 *>(htcCtrlRxBuffer.virtualAddress());
     gotPacket = true;
 
-    // 先入账信用；peer-map/unmap 包本身不需要 WMI 分发。
+    // Apply the same transactional HTC-credit validation as the normal CE1
+    // runtime path. A malformed trailer invalidates this frame and must not
+    // allow a PEER_MAP/UNMAP transition to be committed from it.
     bool applied = false;
-    Ath10k::applyHTCCreditTrailer(f, bytes, wmiCredits, applied);
-    if (bytes >= 20 && f[8] == 0x03)
-        handlePeerMapMessage(f, bytes);
-    else if (bytes >= 12 && f[8] == 0x04)
-        handlePeerUnmapMessage(f, bytes);
-    // 消费并重新挂接，保证后续 auth/assoc 响应还能收到。
-    return htcRuntimeRepostRx();
+    const char *creditError =
+        Ath10k::applyHTCCreditTrailer(f, bytes, wmiCredits, applied);
+    if (!creditError) {
+        if (bytes >= 20 && f[8] == 0x03)
+            handlePeerMapMessage(f, bytes);
+        else if (bytes >= 12 && f[8] == 0x04)
+            handlePeerUnmapMessage(f, bytes);
+    }
+
+    // Always consume/repost the CE RX descriptor before reporting a trailer
+    // error; otherwise one malformed credit record would strand this slot.
+    const bool reposted = htcRuntimeRepostRx();
+    if (creditError) {
+        wmiParseError = creditError;
+        wmiEventStatus = "ce1-credit-invalid";
+        IOLog("Ath10kHal: raw CE1 trailer INVALID reason=%s bytes=%u\\n",
+              creditError, bytes);
+        return false;
+    }
+    if (applied && reposted) {
+        ++ce1CreditApplied;
+        retryDeferredConnectionCleanupAfterCredit();
+    }
+    return reposted;
 }
 
 
