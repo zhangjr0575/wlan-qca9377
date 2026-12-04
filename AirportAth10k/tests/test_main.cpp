@@ -27,6 +27,7 @@ void testRxMsduBoundary();
 void testRxAMSDUGroup();
 void testRxPayloadWindow();
 void testRxOwnership();
+void testPeerMapTracker();
 
 int main() {
     RUN_TEST(testScanCache);
@@ -53,6 +54,7 @@ int main() {
     RUN_TEST(testRxAMSDUGroup);
     RUN_TEST(testRxPayloadWindow);
     RUN_TEST(testRxOwnership);
+    RUN_TEST(testPeerMapTracker);
 
     if (gFailures == 0) {
         printf("PASS: all tests\n");

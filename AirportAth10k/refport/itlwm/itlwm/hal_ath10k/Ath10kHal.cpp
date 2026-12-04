@@ -7103,35 +7103,169 @@ pumpCE1PeerMapRaw(bool &gotPacket)
     const auto *f = reinterpret_cast<const UInt8 *>(htcCtrlRxBuffer.virtualAddress());
     gotPacket = true;
 
-    // 先入账信用；peer-map 包本身不需要 WMI 分发。
+    // 先入账信用；peer-map/unmap 包本身不需要 WMI 分发。
     bool applied = false;
     Ath10k::applyHTCCreditTrailer(f, bytes, wmiCredits, applied);
-    if (bytes >= 20 && f[8] == 0x03) {
-        peerVdevId = f[9];
-        peerId = Ath10k::htcReadLE16(f + 10);
-        if (bytes >= 18)
-            bcopy(f + 12, peerMapMac, 6);
-        else
-            bzero(peerMapMac, sizeof(peerMapMac));
+    if (bytes >= 20 && f[8] == 0x03)
+        handlePeerMapMessage(f, bytes);
+    else if (bytes >= 12 && f[8] == 0x04)
+        handlePeerUnmapMessage(f, bytes);
+    // 消费并重新挂接，保证后续 auth/assoc 响应还能收到。
+    return htcRuntimeRepostRx();
+}
+
+
+void Ath10kHal::
+handlePeerMapMessage(const UInt8 *f, UInt32 bytes)
+{
+    if (!f || bytes < 20 || f[8] != 0x03) return;
+    if (!txQueueLock) { joinStatus = "tx-queue-lock-unavailable"; return; }
+    const UInt8 vdev = f[9];
+    const UInt16 id = Ath10k::htcReadLE16(f + 10);
+    const UInt8 *mac = f + 12;
+    bool duringDelete = false;
+    Ath10k::PeerMapInsertResult result = Ath10k::PeerMapInsertResult::Poisoned;
+    IOLockLock(txQueueLock);
+    result = peerMapTracker.map(id, vdev, mac);
+    if (result == Ath10k::PeerMapInsertResult::Added ||
+        result == Ath10k::PeerMapInsertResult::Duplicate) {
+        peerVdevId = vdev;
+        peerId = id;
+        bcopy(mac, peerMapMac, sizeof(peerMapMac));
         peerMapMacValid = true;
         peerMapped = true;
         ++httPeerMapCount;
-        {
-            UInt32 slot = 4;
-            for (UInt32 i = 0; i < peerCacheUsed && i < 4; ++i)
-                if (bcmp(peerCacheMac[i], peerMapMac, 6) == 0) { slot = i; break; }
-            if (slot == 4 && peerCacheUsed < 4) slot = peerCacheUsed++;
-            if (slot < 4) {
-                bcopy(peerMapMac, peerCacheMac[slot], 6);
-                peerCacheId[slot] = peerId;
-                peerCacheVdev[slot] = peerVdevId;
+        UInt32 slot = 4;
+        for (UInt32 i = 0; i < peerCacheUsed && i < 4; ++i)
+            if (peerCacheVdev[i] == vdev && bcmp(peerCacheMac[i], mac, 6) == 0) {
+                slot = i; break;
+            }
+        if (slot == 4 && peerCacheUsed < 4) slot = peerCacheUsed++;
+        if (slot < 4) {
+            bcopy(mac, peerCacheMac[slot], 6);
+            peerCacheId[slot] = id;
+            peerCacheVdev[slot] = vdev;
+        }
+        duringDelete = peerDeleteAwaitingUnmap &&
+            (peerDeleteVdevId == 0xff || peerDeleteVdevId == vdev) &&
+            bcmp(peerDeleteMac, mac, 6) == 0;
+    } else {
+        ++httPeerMapRejected;
+    }
+    IOLockUnlock(txQueueLock);
+    if (result == Ath10k::PeerMapInsertResult::Added ||
+        result == Ath10k::PeerMapInsertResult::Duplicate)
+        IOLog("Ath10kHal: HTT PEER_MAP vdev=%u peer=%u (#%u)%s\n",
+              vdev, id, httPeerMapCount, duringDelete ? " during-delete" : "");
+    else {
+        joinStatus = "htt-peer-map-tracker-poisoned";
+        IOLog("Ath10kHal: HTT PEER_MAP rejected vdev=%u peer=%u result=%u\n",
+              vdev, id, static_cast<UInt32>(result));
+    }
+}
+
+void Ath10kHal::
+handlePeerUnmapMessage(const UInt8 *f, UInt32 bytes)
+{
+    if (!f || bytes < 12 || f[8] != 0x04) return;
+    if (!txQueueLock) { joinStatus = "tx-queue-lock-unavailable"; return; }
+    const UInt16 id = Ath10k::htcReadLE16(f + 10);
+    Ath10k::PeerMapRecord removed{};
+    Ath10k::PeerMapRemoveResult result = Ath10k::PeerMapRemoveResult::Poisoned;
+    bool retryCleanup = false;
+    UInt32 remaining = 0;
+    IOLockLock(txQueueLock);
+    result = peerMapTracker.unmap(id, &removed);
+    if (result == Ath10k::PeerMapRemoveResult::Removed) {
+        ++httPeerUnmapCount;
+        if (peerId == id && peerMapMacValid &&
+            bcmp(peerMapMac, removed.mac, sizeof(peerMapMac)) == 0 &&
+            peerVdevId == removed.vdevId) {
+            UInt16 replacementId = 0xffff;
+            UInt8 replacementVdev = 0xff;
+            if (peerMapTracker.findByMac(removed.mac, removed.vdevId,
+                                         replacementId, replacementVdev)) {
+                peerId = replacementId;
+                peerVdevId = replacementVdev;
+                peerMapped = true;
+            } else {
+                peerMapped = false;
+                peerId = 0xffff;
+                peerVdevId = 0xff;
+                peerMapMacValid = false;
+                bzero(peerMapMac, sizeof(peerMapMac));
             }
         }
-        IOLog("Ath10kHal: CE1 raw PEER_MAP vdev=%u peer=%u\n",
-              peerVdevId, peerId);
+        for (UInt32 i = 0; i < peerCacheUsed && i < 4; ) {
+            if (peerCacheId[i] == id && peerCacheVdev[i] == removed.vdevId &&
+                bcmp(peerCacheMac[i], removed.mac, 6) == 0) {
+                for (UInt32 j = i + 1; j < peerCacheUsed && j < 4; ++j) {
+                    bcopy(peerCacheMac[j], peerCacheMac[j - 1], 6);
+                    peerCacheId[j - 1] = peerCacheId[j];
+                    peerCacheVdev[j - 1] = peerCacheVdev[j];
+                }
+                --peerCacheUsed;
+                bzero(peerCacheMac[peerCacheUsed], 6);
+                peerCacheId[peerCacheUsed] = 0;
+                peerCacheVdev[peerCacheUsed] = 0;
+                continue;
+            }
+            ++i;
+        }
+        retryCleanup = peerDeleteAwaitingUnmap &&
+            (peerDeleteVdevId == 0xff || peerDeleteVdevId == removed.vdevId) &&
+            bcmp(peerDeleteMac, removed.mac, 6) == 0 &&
+            !peerMapTracker.hasMac(peerDeleteMac, peerDeleteVdevId);
+    } else if (result == Ath10k::PeerMapRemoveResult::Unknown) {
+        ++httPeerUnmapUnknown;
+    } else {
+        ++httPeerMapRejected;
     }
-    // 消费并重新挂接，保证后续 auth/assoc 响应还能收到。
-    return htcRuntimeRepostRx();
+    remaining = peerMapTracker.mappedCount();
+    IOLockUnlock(txQueueLock);
+    if (result == Ath10k::PeerMapRemoveResult::Removed)
+        IOLog("Ath10kHal: HTT PEER_UNMAP peer=%u vdev=%u remaining=%u\n",
+              id, removed.vdevId, remaining);
+    else
+        IOLog("Ath10kHal: HTT PEER_UNMAP peer=%u result=%u\n",
+              id, static_cast<UInt32>(result));
+    if (retryCleanup && !shuttingDown) {
+        markConnectionCleanupPending();
+        scheduleJoinWork();
+    }
+}
+
+bool Ath10kHal::
+waitForPeerUnmapReply(const UInt8 *mac, UInt8 vdevId, UInt32 timeoutMs)
+{
+    if (!mac || !txQueueLock) return false;
+    ++peerUnmapWaits;
+    UInt64 start = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &start);
+    for (;;) {
+        IOLockLock(txQueueLock);
+        const bool poisoned = peerMapTracker.poisoned();
+        const bool stillMapped = peerMapTracker.hasMac(mac, vdevId);
+        IOLockUnlock(txQueueLock);
+        if (poisoned) { joinStatus = "peer-map-tracker-poisoned"; return false; }
+        if (!stillMapped) return true;
+        if (shuttingDown) return false;
+        bool gotEvent = false;
+        if (!wmiPumpOnce(gotEvent)) {
+            joinStatus = "peer-unmap-pump-failed";
+            return false;
+        }
+        UInt64 now = 0;
+        absolutetime_to_nanoseconds(mach_absolute_time(), &now);
+        if ((now - start) / 1000000ULL >= timeoutMs) {
+            ++peerUnmapTimeouts;
+            joinStatus = "peer-delete-unmap-timeout";
+            IOLog("Ath10kHal: PEER_DELETE waiting for PEER_UNMAP timed out (%u ms)\n",
+                  timeoutMs);
+            return false;
+        }
+        if (!gotEvent) IOSleep(1);
+    }
 }
 
 // M1d53：等 HTT type 3（peer map）。布局：f[8]=3, f[9]=vdev, f+10=peer id(u16),
@@ -7329,6 +7463,23 @@ cleanupPreviousConnection()
     for (UInt32 i = 0; i < kDataTxSlots; ++i)
         dataTxStillOwned = dataTxStillOwned || dataTxSlots[i].owned;
     const bool managementTxStillOwned = httTxOwned;
+    const bool peerDeleteAwaiting = peerDeleteAwaitingUnmap;
+    UInt8 cleanupBssid[6] = {};
+    UInt8 cleanupPeerVdev = 0xff;
+    if (peerDeleteAwaiting) {
+        bcopy(peerDeleteMac, cleanupBssid, sizeof(cleanupBssid));
+        cleanupPeerVdev = peerDeleteVdevId;
+    } else if (peerMapMacValid) {
+        bcopy(peerMapMac, cleanupBssid, sizeof(cleanupBssid));
+        cleanupPeerVdev = peerVdevId;
+    } else if (peerCacheUsed) {
+        bcopy(peerCacheMac[0], cleanupBssid, sizeof(cleanupBssid));
+        cleanupPeerVdev = peerCacheVdev[0];
+    } else if (ic.ic_bss) {
+        bcopy(ic.ic_bss->ni_bssid, cleanupBssid, sizeof(cleanupBssid));
+    }
+    const bool trackedPeerForCleanup =
+        peerMapTracker.hasMac(cleanupBssid, cleanupPeerVdev);
     if (managementTxStillOwned || dataTxStillOwned) {
         // Any outstanding HTT DMA must complete before firmware peer/VDEV
         // teardown. Keep TX gated; the matching completion callback retries
@@ -7362,49 +7513,80 @@ cleanupPreviousConnection()
         return result;
     };
     if (!vdevStartIssued && !vdevStarted && !peerCreateIssued &&
-        !peerCreated && !peerCacheUsed && !peerMapped && !dataTxStillOwned)
+        !peerCreated && !peerCacheUsed && !peerMapped && !peerDeleteAwaiting &&
+        !trackedPeerForCleanup && !dataTxStillOwned)
         return finishCleanup(true);
     if (!wmiTxBuffer.allocated() || !wmiEndpoint || wmiEndpoint == 0xff)
         return finishCleanup(false);
 
     UInt8 *buf = static_cast<UInt8 *>(wmiTxBuffer.virtualAddress());
     UInt8 bssid[6] = {};
-    if (peerMapMacValid)
-        bcopy(peerMapMac, bssid, 6);
-    else if (peerCacheUsed)
-        bcopy(peerCacheMac[0], bssid, 6);
-    else if (ic.ic_bss)
-        bcopy(ic.ic_bss->ni_bssid, bssid, 6);
+    bcopy(cleanupBssid, bssid, sizeof(bssid));
+    const UInt8 bssidVdev = cleanupPeerVdev;
 
     bool ok = true;
     // 参考 Ath10kMac 顺序：VDEV_DOWN → PEER_DELETE → VDEV_STOP。
-    if (vdevStarted || vdevStartIssued) {
+    if ((vdevStarted || vdevStartIssued) && !vdevDownDone) {
         if (Ath10k::buildWmiVdevDown(buf, Ath10k::kWMICommandBufferBytes,
                                      wmiEndpoint, static_cast<UInt8>(wmiSeq)) &&
             submitConnectCommand(buf, 20, "VDEV_DOWN")) {
             vdevStartIssued = false;
+            vdevDownDone = true;
             IOLog("Ath10kHal: VDEV_DOWN ok\n");
         } else {
             IOLog("Ath10kHal: VDEV_DOWN failed; stop ordered teardown\n");
             return finishCleanup(false);
         }
     }
-    if (peerCreated || peerCreateIssued || peerMapped || peerCacheUsed) {
-        if (Ath10k::buildWmiPeerDelete(buf, Ath10k::kWMICommandBufferBytes,
-                                       wmiEndpoint, static_cast<UInt8>(wmiSeq), bssid) &&
-            submitConnectCommand(buf, 28, "PEER_DELETE")) {
-            peerCreated = false;
-            peerCreateIssued = false;
-            peerMapped = false;
-            peerId = 0xffff;
-            peerVdevId = 0xff;
-            peerMapMacValid = false;
-            peerCacheUsed = 0;
-            IOLog("Ath10kHal: PEER_DELETE ok bssid=%s\n", ether_sprintf(bssid));
-        } else {
-            IOLog("Ath10kHal: PEER_DELETE failed（保留 peer 缓存），停止后续 teardown\n");
+
+    // WMI transport completion only proves PEER_DELETE was submitted.
+    // Keep the TX gate closed until firmware removes the matching HTT peer map.
+    if (peerDeleteAwaiting) {
+        if (!waitForPeerUnmapReply(bssid, bssidVdev, 5000))
+            return finishCleanup(false);
+        IOLockLock(txQueueLock);
+        if (peerDeleteAwaitingUnmap &&
+            bcmp(peerDeleteMac, bssid, sizeof(peerDeleteMac)) == 0 &&
+            peerDeleteVdevId == bssidVdev) {
+            peerDeleteAwaitingUnmap = false;
+            bzero(peerDeleteMac, sizeof(peerDeleteMac));
+            peerDeleteVdevId = 0xff;
+        }
+        IOLockUnlock(txQueueLock);
+    } else if (peerCreated || peerCreateIssued || peerMapped ||
+               peerCacheUsed || trackedPeerForCleanup) {
+        if (!Ath10k::buildWmiPeerDelete(buf, Ath10k::kWMICommandBufferBytes,
+                                        wmiEndpoint, static_cast<UInt8>(wmiSeq), bssid) ||
+            !submitConnectCommand(buf, 28, "PEER_DELETE")) {
+            IOLog("Ath10kHal: PEER_DELETE submit failed; retain peer state\n");
             return finishCleanup(false);
         }
+        IOLockLock(txQueueLock);
+        peerDeleteAwaitingUnmap = true;
+        bcopy(bssid, peerDeleteMac, sizeof(peerDeleteMac));
+        peerDeleteVdevId = bssidVdev;
+        peerCreated = false;
+        peerCreateIssued = false;
+        peerMapped = false;
+        peerId = 0xffff;
+        peerVdevId = 0xff;
+        peerMapMacValid = false;
+        peerCacheUsed = 0;
+        IOLockUnlock(txQueueLock);
+
+        IOLog("Ath10kHal: PEER_DELETE submitted bssid=%s; awaiting PEER_UNMAP\n",
+              ether_sprintf(bssid));
+        if (!waitForPeerUnmapReply(bssid, bssidVdev, 5000))
+            return finishCleanup(false);
+        IOLockLock(txQueueLock);
+        if (peerDeleteAwaitingUnmap &&
+            bcmp(peerDeleteMac, bssid, sizeof(peerDeleteMac)) == 0 &&
+            peerDeleteVdevId == bssidVdev) {
+            peerDeleteAwaitingUnmap = false;
+            bzero(peerDeleteMac, sizeof(peerDeleteMac));
+            peerDeleteVdevId = 0xff;
+        }
+        IOLockUnlock(txQueueLock);
     }
     if (vdevStarted || vdevStartIssued) {
         if (Ath10k::buildWmiVdevStop(buf, Ath10k::kWMICommandBufferBytes,
@@ -7412,6 +7594,7 @@ cleanupPreviousConnection()
             submitConnectCommand(buf, 20, "VDEV_STOP")) {
             vdevStarted = false;
             vdevStartIssued = false;
+            vdevDownDone = false;
             IOLog("Ath10kHal: VDEV_STOP ok\n");
         } else {
             IOLog("Ath10kHal: VDEV_STOP failed\n");
@@ -7479,7 +7662,8 @@ runJoinPrepareLocked()
     if (joinStage == 0) {
         // 参考实现：新连接前先删除上一轮 peer/vdev，避免残留状态。
         if (vdevStartIssued || vdevStarted || peerCreateIssued ||
-            peerCreated || peerCacheUsed || peerMapped || dataTxPending > 0) {
+            peerCreated || peerCacheUsed || peerMapped || peerDeleteAwaitingUnmap ||
+            dataTxPending > 0) {
             if (!cleanupPreviousConnection()) {
                 IOLog("Ath10kHal: 上一轮 PEER/VDEV 或 TX DMA 清理未完成，取消新连接准备\n");
                 return false;
@@ -7512,6 +7696,7 @@ runJoinPrepareLocked()
         return false;
     }
     vdevStartIssued = true;
+    vdevDownDone = false;
     vdevStartReplied = false;
     vdevStartStatus = 0xffffffffu;
     vdevStartReplyEvents = 0;
@@ -8148,6 +8333,15 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-scan-stop-ok", scanStopOk);
     publishNumber(service, "ath10k-peer-id", peerId);
     publishNumber(service, "ath10k-peer-vdev", peerVdevId);
+    publishNumber(service, "ath10k-peer-map-count", peerMapTracker.mappedCount());
+    publishNumber(service, "ath10k-peer-map-poisoned", peerMapTracker.poisoned() ? 1 : 0);
+    publishNumber(service, "ath10k-peer-map-rejected", httPeerMapRejected);
+    publishNumber(service, "ath10k-peer-unmap-count", httPeerUnmapCount);
+    publishNumber(service, "ath10k-peer-unmap-unknown", httPeerUnmapUnknown);
+    publishNumber(service, "ath10k-peer-unmap-waits", peerUnmapWaits);
+    publishNumber(service, "ath10k-peer-unmap-timeouts", peerUnmapTimeouts);
+    publishNumber(service, "ath10k-peer-delete-awaiting-unmap",
+                  peerDeleteAwaitingUnmap ? 1 : 0);
     publishNumber(service, "ath10k-peerassoc-prepare", joinPeerAssocPrepare ? 1 : 0);
     publishNumber(service, "ath10k-auth-frame-count", authFrameCount);
     publishNumber(service, "ath10k-auth-frame-len", authFrameLen);
@@ -11483,31 +11677,12 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
         serviceDataQueue();
         return;
     }
-    if (type == 0x03) {                      // PEER_MAP_CONF（参考实现的 peerMapped 门禁）
-        if (bytes >= 20) {
-            peerVdevId = f[9];
-            peerId = Ath10k::htcReadLE16(f + 10);
-            if (bytes >= 18)
-                bcopy(f + 12, peerMapMac, 6);
-            else
-                bzero(peerMapMac, sizeof(peerMapMac));
-            peerMapMacValid = true;
-            peerMapped = true;
-            ++httPeerMapCount;
-            {
-                UInt32 slot = 4;
-                for (UInt32 i = 0; i < peerCacheUsed && i < 4; ++i)
-                    if (bcmp(peerCacheMac[i], peerMapMac, 6) == 0) { slot = i; break; }
-                if (slot == 4 && peerCacheUsed < 4) slot = peerCacheUsed++;
-                if (slot < 4) {
-                    bcopy(peerMapMac, peerCacheMac[slot], 6);
-                    peerCacheId[slot] = peerId;
-                    peerCacheVdev[slot] = peerVdevId;
-                }
-            }
-            IOLog("Ath10kHal: HTT PEER_MAP vdev=%u peer=%u (#%u)\n",
-                  peerVdevId, peerId, httPeerMapCount);
-        }
+    if (type == 0x03) {
+        handlePeerMapMessage(f, bytes);
+        return;
+    }
+    if (type == 0x04) {
+        handlePeerUnmapMessage(f, bytes);
         return;
     }
     if (type == 0x01) {                      // RX_IND（in-order）：固件收了帧
@@ -12268,8 +12443,17 @@ attach(IOPCIDevice *device)
     peerMapMacValid = false;
     peerReused = 0;
     peerCacheUsed = 0;
+    peerMapTracker.clear();
+    peerDeleteAwaitingUnmap = false;
+    bzero(peerDeleteMac, sizeof(peerDeleteMac));
+    peerDeleteVdevId = 0xff;
+    httPeerMapRejected = 0;
+    httPeerUnmapCount = 0;
+    httPeerUnmapUnknown = 0;
+    peerUnmapWaits = peerUnmapTimeouts = 0;
     vdevStartIssued = false;
     vdevStarted = false;
+    vdevDownDone = false;
     peerCreateIssued = false;
     peerCreated = false;
     cleanupPending = false;

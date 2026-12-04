@@ -46,6 +46,7 @@
 #include "hw/Ath10kPolicy.hpp"      // TX/队列/索引的纯逻辑（可离线自测）
 #include "hw/Ath10kHtt.hpp"
 #include "Ath10kRxOwnership.hpp"
+#include "Ath10kPeerMap.hpp"
 #include "hw/Ath10kPsk.hpp"    // M1d87：自测连接用的 PBKDF2-SHA1
 // payload 声明（仅类型；14 MB 的二进制数组只在 Ath10kHal.cpp 中编译一次）
 #include "payload/Ath10kPayloadProfile.hpp"
@@ -322,6 +323,9 @@ private:
                    bool *uncertain = nullptr);
     // CE1 上的 HTT 消息（0x0e = MGMT_TX_COMPLETION，0x0b = TX_COMPL_IND）
     void handleHTTMessage(const UInt8 *f, UInt32 bytes);
+    void handlePeerMapMessage(const UInt8 *f, UInt32 bytes);
+    void handlePeerUnmapMessage(const UInt8 *f, UInt32 bytes);
+    bool waitForPeerUnmapReply(const UInt8 *mac, UInt8 vdevId, UInt32 timeoutMs);
     // 运行期 RX 泵：连接/关联期间持续收 WMI 事件与 HTT 消息
     void startRxPump();
     void runRxPump();
@@ -761,6 +765,12 @@ public:
     bool   peerMapped;                      // 已收到 HTT type 3
     UInt16 peerId;                          // 固件分配的 peer id
     UInt32 httPeerMapCount;                 // 收到 HTT peer map 的次数
+    Ath10k::PeerMapTracker<Ath10k::kPeerMapMaxIds> peerMapTracker;
+    bool   peerDeleteAwaitingUnmap;
+    UInt8  peerDeleteMac[6];
+    UInt8  peerDeleteVdevId;
+    UInt32 httPeerMapRejected, httPeerUnmapCount, httPeerUnmapUnknown;
+    UInt32 peerUnmapWaits, peerUnmapTimeouts;
     // M1d56：连接前必须让固件停下正在进行的扫描（参考实现 buildWMIStopScan）。
     // 扫描期间固件在别信道上，认证/关联帧会被丢弃或超时。
     UInt32 scanStopSends;
@@ -804,6 +814,7 @@ public:
     UInt32 peerCacheUsed;
     bool vdevStartIssued;                   // VDEV_START 已提交（可能未回复）
     bool vdevStarted;                       // 当前 vdev 已 START
+    bool vdevDownDone;                      // VDEV_DOWN 已提交；重试时不得重复下发
     bool peerCreateIssued;                  // PEER_CREATE 已提交（可能未映射）
     bool peerCreated;                       // 当前 peer 已创建
     bool cleanupPending;                    // 回退 SCAN 后待异步清理 peer/vdev

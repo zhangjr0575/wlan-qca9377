@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "TestHarness.hpp"
 #include "Ath10kRxOwnership.hpp"
+#include "Ath10kPeerMap.hpp"
 
 struct FakeRXRefillPublisher {
     uint16_t ring[8]{};
@@ -216,6 +217,53 @@ void testRxAMSDUGroup() {
     CHECK(group.append(21, 0, 1, true, true) == Result::Dropped);
     CHECK(group.empty());
 }
+
+void testPeerMapTracker() {
+    using Insert = Ath10k::PeerMapInsertResult;
+    using Remove = Ath10k::PeerMapRemoveResult;
+    Ath10k::PeerMapTracker<8> peers;
+    const uint8_t apA[6] = {0x02, 0x11, 0x22, 0x33, 0x44, 0x55};
+    const uint8_t apB[6] = {0x02, 0xaa, 0xbb, 0xcc, 0xdd, 0xee};
+    CHECK(peers.map(3, 1, apA) == Insert::Added);
+    CHECK(peers.map(5, 1, apA) == Insert::Added);
+    CHECK(peers.map(7, 1, apB) == Insert::Added);
+    CHECK_EQ(peers.mappedCount(), 3u);
+    CHECK(peers.hasMac(apA, 1));
+    CHECK(peers.hasMac(apB, 1));
+    CHECK(!peers.hasMac(apA, 2));
+    CHECK_EQ(peers.countForMac(apA, 1), 2u);
+    CHECK(peers.map(3, 1, apA) == Insert::Duplicate);
+    CHECK_EQ(peers.mappedCount(), 3u);
+    Ath10k::PeerMapRecord removed{};
+    CHECK(peers.unmap(3, &removed) == Remove::Removed);
+    CHECK_EQ(removed.vdevId, 1u);
+    CHECK(removed.mac[0] == apA[0]);
+    CHECK(peers.hasMac(apA, 1));
+    CHECK_EQ(peers.countForMac(apA, 1), 1u);
+    CHECK(peers.unmap(5, nullptr) == Remove::Removed);
+    CHECK(!peers.hasMac(apA, 1));
+    CHECK(peers.hasMac(apB, 1));
+    CHECK(peers.unmap(5, nullptr) == Remove::Unknown);
+    uint16_t foundId = 0;
+    uint8_t foundVdev = 0xff;
+    CHECK(peers.findByMac(apB, 1, foundId, foundVdev));
+    CHECK_EQ(foundId, 7u);
+    CHECK_EQ(foundVdev, 1u);
+    CHECK(peers.map(8, 1, apA) == Insert::InvalidId);
+    CHECK(peers.poisoned());
+    CHECK(peers.hasMac(apB, 1));
+    peers.clear();
+    CHECK(!peers.poisoned());
+    CHECK_EQ(peers.mappedCount(), 0u);
+    CHECK(peers.map(2, 1, apA) == Insert::Added);
+    CHECK(peers.map(2, 1, apB) == Insert::Conflict);
+    CHECK(peers.poisoned());
+    peers.clear();
+    CHECK(peers.map(2, 1, apB) == Insert::Added);
+    CHECK(peers.unmap(8, nullptr) == Remove::InvalidId);
+    CHECK(peers.poisoned());
+}
+
 void testRxPayloadWindow() {
     constexpr uint32_t bufferBytes = 2048;
     constexpr uint32_t payloadOffset = 300;
