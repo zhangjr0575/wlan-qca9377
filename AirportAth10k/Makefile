@@ -4,13 +4,13 @@
 #
 # 外部 Ath10kMac/ 与 itlwm/ 项目本体仅供只读参考，不在此构建。
 # 本项目会使用独立的 MacKernelSDK 产物及本项目 refport/ 下的移植源码；
-# IO80211_INCLUDE 仅用于 legacy ABI 骨架目标所需的头文件搜索路径。
+# IO80211_INCLUDE 指向项目内 refport/itlwm 的移植头文件副本；不读取外部 ../itlwm。
 # 参考目录完整性审计是可选操作，不属于任何构建目标或 make check。
 
 PROJ_ROOT := $(shell pwd)
 REF_ROOT  ?= ..
 MKSDK     ?= $(REF_ROOT)/Ath10kMac/MacKernelSDK
-IO80211_INCLUDE ?= $(REF_ROOT)/itlwm/include
+IO80211_INCLUDE ?= $(PROJ_ROOT)/refport/itlwm/include
 FW_DIR    ?= $(REF_ROOT)/Ath10kMac/firmware/QCA9377/hw1.0
 FW_MANIFEST ?= $(REF_ROOT)/Ath10kMac/firmware/prepared/QCA9377-144d-4133/manifest.json
 
