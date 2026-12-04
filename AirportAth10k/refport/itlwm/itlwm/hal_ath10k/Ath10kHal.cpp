@@ -6612,6 +6612,31 @@ joinLockRelease()
         IOLockUnlock(joinLock);
 }
 
+// cleanupPending is shared by the workloop, CE1 completion pump and join worker.
+// Serialize publication and consumption so a completion cannot race the worker's
+// clear and lose the only teardown retry request.
+void Ath10kHal::
+markConnectionCleanupPending()
+{
+    if (!stateQueueLock)
+        return;
+    IOSimpleLockLock(stateQueueLock);
+    cleanupPending = true;
+    IOSimpleLockUnlock(stateQueueLock);
+}
+
+bool Ath10kHal::
+takeConnectionCleanupPending()
+{
+    if (!stateQueueLock)
+        return false;
+    IOSimpleLockLock(stateQueueLock);
+    const bool pending = cleanupPending;
+    cleanupPending = false;
+    IOSimpleLockUnlock(stateQueueLock);
+    return pending;
+}
+
 // join-status 会被后续事件覆盖（历史上多次因此丢现场）。
 // 1 Hz 采样一次，只要发生变化就记进环形历史。
 void Ath10kHal::
@@ -9535,7 +9560,7 @@ handleNewState(struct ieee80211com *ic, enum ieee80211_state nstate, int arg)
         // stale 复位挡住（P0-4）。
         if (vdevStartIssued || vdevStarted || peerCreateIssued ||
             peerCreated || peerCacheUsed || peerMapped) {
-            cleanupPending = true;
+            markConnectionCleanupPending();
             if (joinWorkCall ||
                 (joinWorkCall = thread_call_allocate_with_options(
                     joinWorkEntry, this, THREAD_CALL_PRIORITY_USER,
@@ -9659,10 +9684,11 @@ runJoinWork()
     ++joinWorkRuns;
 
     for (;;) {
-        if (cleanupPending) {
-            if (!joinLockAcquire("cleanup"))
+        if (takeConnectionCleanupPending()) {
+            if (!joinLockAcquire("cleanup")) {
+                markConnectionCleanupPending();
                 break;
-            cleanupPending = false;
+            }
             if (!cleanupPreviousConnection())
                 IOLog("Ath10kHal: 异步清理上一轮 PEER/VDEV 未完全成功\n");
             joinLockRelease();
@@ -11389,7 +11415,7 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
         // connection teardown. Retry it on the serialized join worker rather
         // than issuing WMI teardown commands from the CE1 completion context.
         if (retryConnectionCleanup && !shuttingDown) {
-            cleanupPending = true;
+            markConnectionCleanupPending();
             if (joinWorkCall)
                 thread_call_enter(joinWorkCall);
         }
@@ -11484,7 +11510,7 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
         // Data TX completion can be the final outstanding owner preventing
         // a previously deferred VDEV/peer cleanup from completing.
         if (retryConnectionCleanup && !shuttingDown) {
-            cleanupPending = true;
+            markConnectionCleanupPending();
             if (joinWorkCall)
                 thread_call_enter(joinWorkCall);
         }
