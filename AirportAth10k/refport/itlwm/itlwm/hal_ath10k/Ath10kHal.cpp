@@ -8262,40 +8262,56 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-rxcfg-on-up", joinRxCfgOnUp ? 1 : 0);
     publishNumber(service, "ath10k-peerassoc-refresh", joinPeerAssocRefresh ? 1 : 0);
 
-    // M1d50：TX 在途状态实时可视化
-    publishNumber(service, "ath10k-htt-tx-owned", httTxOwned ? 1 : 0);
-    publishNumber(service, "ath10k-htt-tx-kind", httTxKind);
-    publishNumber(service, "ath10k-htt-tx-age-ms",
-                  static_cast<UInt32>(httTxOwned ? ath10kElapsedMs(httTxStartAbs) : 0));
+    // TX ownership is mutated by CE1 completion and queue submit paths.
+    // Snapshot it under txQueueLock, then publish after releasing the lock so
+    // ioreg observers never race a completion or hold the TX lock in setProperty.
+    UInt32 httTxOwnedSnapshot = 0, httTxKindSnapshot = 0, httTxAgeSnapshot = 0;
+    UInt32 httTxCompletionSeenSnapshot = 0, httTxCompletionMismatchSnapshot = 0;
+    UInt32 dataTxOwnedMask = 0, dataTxCompleteMask = 0;
+    UInt32 dataTxPendingSnapshot = 0, dataTxOldestLiveMs = 0;
+    UInt32 dataTxOldestSeenMsSnapshot = 0;
+    if (txQueueLock) {
+        IOLockLock(txQueueLock);
+        const bool mgmtOwned = httTxOwned;
+        httTxOwnedSnapshot = mgmtOwned ? 1u : 0u;
+        httTxKindSnapshot = httTxKind;
+        httTxAgeSnapshot = static_cast<UInt32>(
+            mgmtOwned ? ath10kElapsedMs(httTxStartAbs) : 0);
+        httTxCompletionSeenSnapshot = httTxCompletionSeen;
+        httTxCompletionMismatchSnapshot = httTxCompletionMismatch;
+        dataTxPendingSnapshot = static_cast<UInt32>(dataTxPending);
+        dataTxOldestSeenMsSnapshot = dataTxOldestMs;
+        for (UInt32 i = 0; i < kDataTxSlots; ++i) {
+            if (dataTxSlots[i].owned) {
+                dataTxOwnedMask |= 1u << i;
+                const UInt32 age = static_cast<UInt32>(
+                    ath10kElapsedMs(dataTxSlots[i].startAbs));
+                if (age > dataTxOldestLiveMs)
+                    dataTxOldestLiveMs = age;
+            }
+            if (dataTxSlots[i].complete)
+                dataTxCompleteMask |= 1u << i;
+        }
+        IOLockUnlock(txQueueLock);
+    }
+    publishNumber(service, "ath10k-htt-tx-owned", httTxOwnedSnapshot);
+    publishNumber(service, "ath10k-htt-tx-kind", httTxKindSnapshot);
+    publishNumber(service, "ath10k-htt-tx-age-ms", httTxAgeSnapshot);
     publishNumber(service, "ath10k-htt-messages-live", httMessages);
     publishNumber(service, "ath10k-htt-last-type-live", httLastType);
-    publishNumber(service, "ath10k-htt-tx-completion-seen", httTxCompletionSeen);
-    publishNumber(service, "ath10k-htt-tx-completion-mismatch", httTxCompletionMismatch);
+    publishNumber(service, "ath10k-htt-tx-completion-seen",
+                  httTxCompletionSeenSnapshot);
+    publishNumber(service, "ath10k-htt-tx-completion-mismatch",
+                  httTxCompletionMismatchSnapshot);
     publishNumber(service, "ath10k-tx-service-runs", txServiceRuns);
     publishNumber(service, "ath10k-tx-lock-skips", txQueueLockSkips);
-    UInt32 dataTxOwnedMask = 0;
-    UInt32 dataTxCompleteMask = 0;
-    UInt32 dataTxOldestLiveMs = 0;
-    for (UInt32 i = 0; i < kDataTxSlots; ++i) {
-        if (dataTxSlots[i].owned) {
-            dataTxOwnedMask |= 1u << i;
-            const UInt32 age = static_cast<UInt32>(
-                ath10kElapsedMs(dataTxSlots[i].startAbs));
-            if (age > dataTxOldestLiveMs)
-                dataTxOldestLiveMs = age;
-        }
-        if (dataTxSlots[i].complete)
-            dataTxCompleteMask |= 1u << i;
-    }
-    if (dataTxOldestLiveMs > dataTxOldestMs)
-        dataTxOldestMs = dataTxOldestLiveMs;
     publishNumber(service, "ath10k-data-tx-slots", kDataTxSlots);
-    publishNumber(service, "ath10k-data-tx-pending",
-                  static_cast<UInt32>(dataTxPending));
+    publishNumber(service, "ath10k-data-tx-pending", dataTxPendingSnapshot);
     publishNumber(service, "ath10k-data-tx-owned-mask", dataTxOwnedMask);
     publishNumber(service, "ath10k-data-tx-complete-mask", dataTxCompleteMask);
     publishNumber(service, "ath10k-data-tx-oldest-ms", dataTxOldestLiveMs);
-    publishNumber(service, "ath10k-data-tx-oldest-seen-ms", dataTxOldestMs);
+    publishNumber(service, "ath10k-data-tx-oldest-seen-ms",
+                  dataTxOldestSeenMsSnapshot);
     publishNumber(service, "ath10k-data-tx-slot-drops", dataTxSlotDrops);
     publishNumber(service, "ath10k-data-tx-submitted", dataTxSubmitted);
     publishNumber(service, "ath10k-data-tx-completed", dataTxCompleted);
