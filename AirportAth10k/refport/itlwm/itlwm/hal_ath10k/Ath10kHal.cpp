@@ -7333,14 +7333,19 @@ cleanupPreviousConnection()
     for (UInt32 i = 0; i < kDataTxSlots; ++i)
         dataTxStillOwned = dataTxStillOwned || dataTxSlots[i].owned;
     const bool managementTxStillOwned = httTxOwned;
-    if (managementTxStillOwned) {
-        // The teardown request must also stop queued TX until a later cleanup
-        // retry; otherwise the completion callback could submit a fresh frame
-        // between this failed attempt and the next connection-state transition.
+    if (managementTxStillOwned || dataTxStillOwned) {
+        // Any outstanding HTT DMA must complete before firmware peer/VDEV
+        // teardown. Keep TX gated; the matching completion callback retries
+        // cleanup after releasing the final slot.
         connectionCleanupBlocked = true;
         IOLockUnlock(txQueueLock);
-        joinStatus = "mgmt-tx-dma-still-owned";
-        IOLog("Ath10kHal: connection cleanup deferred; management HTT TX still owns DMA\n");
+        if (managementTxStillOwned) {
+            joinStatus = "mgmt-tx-dma-still-owned";
+            IOLog("Ath10kHal: connection cleanup deferred; management HTT TX still owns DMA\n");
+        } else {
+            joinStatus = "data-tx-dma-still-owned";
+            IOLog("Ath10kHal: connection cleanup deferred; data HTT TX still owns DMA\n");
+        }
         return false;
     }
     // Close the submit gate atomically with the ownership check. TX service
@@ -7384,8 +7389,8 @@ cleanupPreviousConnection()
             vdevStartIssued = false;
             IOLog("Ath10kHal: VDEV_DOWN ok\n");
         } else {
-            ok = false;
-            IOLog("Ath10kHal: VDEV_DOWN failed\n");
+            IOLog("Ath10kHal: VDEV_DOWN failed; stop ordered teardown\n");
+            return finishCleanup(false);
         }
     }
     if (peerCreated || peerCreateIssued || peerMapped || peerCacheUsed) {
@@ -7401,8 +7406,8 @@ cleanupPreviousConnection()
             peerCacheUsed = 0;
             IOLog("Ath10kHal: PEER_DELETE ok bssid=%s\n", ether_sprintf(bssid));
         } else {
-            ok = false;
-            IOLog("Ath10kHal: PEER_DELETE failed（保留 peer 缓存）\n");
+            IOLog("Ath10kHal: PEER_DELETE failed（保留 peer 缓存），停止后续 teardown\n");
+            return finishCleanup(false);
         }
     }
     if (vdevStarted || vdevStartIssued) {
@@ -7413,11 +7418,11 @@ cleanupPreviousConnection()
             vdevStartIssued = false;
             IOLog("Ath10kHal: VDEV_STOP ok\n");
         } else {
-            ok = false;
             IOLog("Ath10kHal: VDEV_STOP failed\n");
+            return finishCleanup(false);
         }
     }
-    if (ok) {
+    {
         IOLockLock(txQueueLock);
         dataTxStillOwned = false;
         for (UInt32 i = 0; i < kDataTxSlots; ++i)
