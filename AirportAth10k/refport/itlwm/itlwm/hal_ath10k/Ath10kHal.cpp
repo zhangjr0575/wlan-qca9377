@@ -3029,8 +3029,10 @@ htcRuntimePump(bool &hasPacket)
         ce1CreditRecords += st.ourEndpoint;
     }
     const char *error = Ath10k::applyHTCCreditTrailer(f, bytes, wmiCredits, applied);
-    if (applied)
+    if (applied) {
         ++ce1CreditApplied;
+        retryDeferredConnectionCleanupAfterCredit();
+    }
     if (error) {
         wmiParseError = error;
         wmiEventStatus = "ce1-credit-invalid";
@@ -3804,20 +3806,7 @@ wmiPumpOnceBody(bool &gotEvent)
 
     if (wmiEvent.creditsReturned) {
         ++wmiCreditApplied;
-        // A deferred peer/VDEV teardown may have stopped only because the
-        // previous WMI command could not reserve credits. A later credit
-        // return is a concrete retry opportunity; serialize the retry on the
-        // join worker, never from inside the CE2 event parser.
-        bool cleanupBlocked = false;
-        if (txQueueLock) {
-            IOLockLock(txQueueLock);
-            cleanupBlocked = connectionCleanupBlocked;
-            IOLockUnlock(txQueueLock);
-        }
-        if (cleanupBlocked && !shuttingDown) {
-            markConnectionCleanupPending();
-            scheduleJoinWork();
-        }
+        retryDeferredConnectionCleanupAfterCredit();
     }
 
     if (wmiEvent.trailerOnly) {
@@ -6650,6 +6639,23 @@ takeConnectionCleanupPending()
     cleanupPending = false;
     IOSimpleLockUnlock(stateQueueLock);
     return pending;
+}
+
+// A newly returned WMI credit can make a previously deferred cleanup command
+// submit-able. Trigger the existing serialized worker from both CE1 trailer
+// credits and CE2 WMI-event credits; never issue teardown in the pump itself.
+void Ath10kHal::
+retryDeferredConnectionCleanupAfterCredit()
+{
+    if (shuttingDown || !txQueueLock)
+        return;
+    IOLockLock(txQueueLock);
+    const bool cleanupBlocked = connectionCleanupBlocked;
+    IOLockUnlock(txQueueLock);
+    if (cleanupBlocked) {
+        markConnectionCleanupPending();
+        scheduleJoinWork();
+    }
 }
 
 // Allocate, publish and enter the single ONCE worker under stateQueueLock.

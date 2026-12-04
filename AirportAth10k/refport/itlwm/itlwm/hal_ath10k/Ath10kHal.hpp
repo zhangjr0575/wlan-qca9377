@@ -957,6 +957,7 @@ public:
     void   joinLockRelease();
     void   markConnectionCleanupPending();
     bool   takeConnectionCleanupPending();
+    void   retryDeferredConnectionCleanupAfterCredit();
     void   scheduleJoinWork();
     void   cancelJoinWork();
     void   noteJoinStatus();
