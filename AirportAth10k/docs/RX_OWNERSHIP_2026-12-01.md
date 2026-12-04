@@ -557,3 +557,22 @@ exercise malformed, not-DONE, queue-pressure and reset interleavings; implement
 or explicitly continue to reject Native-Wi-Fi A-MSDU, RAW/SNAP and legacy
 `RX_FRAG_IND`; run the full host checks and Sequoia Release build; and only
 then perform controlled USB-EFI RX validation with recycling disabled.
+
+### Connection-transition invalidation (2026-12-04)
+
+A lifecycle gap was found during the follow-up review: an incomplete A-MSDU
+could remain in the accumulator after net80211 returned to SCAN. The accumulator
+is owned by the serialized WMI/RX pump, while `handleNewState()` can run in a
+different callback context, so directly clearing it from the state callback
+would introduce a data race.
+
+The production HAL now uses `rxAmsduResetPending` as a handoff:
+`handleNewState(S_SCAN)` sets the request under `wmiPumpStateLock`; the next
+`wmiPumpOnceBody()` consumes it and drops the incomplete group before retrying
+or dispatching any queued PADDR entries. This preserves single-owner mutation
+of the accumulator and prevents a partial group from crossing an association
+attempt. The request flag is initialized with the HAL state.
+
+This is a source-level lifecycle fix. The existing host test already exercises
+clearing an incomplete `RXAMSDUGroup` and rejecting a continuation without a
+new FIRST marker; the full host suite and Sequoia build have not yet been run.
