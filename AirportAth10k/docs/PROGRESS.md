@@ -1550,3 +1550,20 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - `make check` 的驱动自身构建、ABI 检查和宿主机测试仍保持原样。legacy IO80211 include 默认改为项目内 `refport/itlwm/include`，不再依赖外部 `../itlwm/include`；Sequoia 生产目标使用项目内 `refport/itlwm`。
 - MacKernelSDK 的 headers/libkmod 是独立 SDK 构建输入（当前默认路径位于 `../Ath10kMac/MacKernelSDK`），不是 Ath10kMac 驱动源码或其构建产物；构建只检查所需 SDK 文件，不构建 Ath10kMac 项目本身。
 - 本次为协作规范、Makefile 帮助说明、可选审计脚本及进度文档的边界澄清；尚未执行本机构建或测试。
+
+## 2026-12-04 RX A-MSDU indication-boundary protocol cross-check
+
+- 对照 Linux ath10k htt_rx.c 的 in-order PADDR 路径复核 indication 边界：
+  ath10k_htt_rx_in_ord_ind() 将单个 indication 的 PADDR 条目组成有序 list，
+  ath10k_htt_rx_extract_amsdu() 只在遇到 LAST_MSDU 时结束当前组；若
+  indication list 耗尽仍没有 LAST，返回 -EAGAIN，调用方将该 indication
+  视为异常并清理剩余 list。一个 indication 可以包含多个完整 A-MSDU。
+- 因此本项目生产路径在 indication 最后一项仍处于 Pending 时丢弃未完成组，
+  不把 A-MSDU 跨 indication 拼接，是 fail-closed 的边界处理；此前纯
+  RXAMSDUGroup helper 支持跨调用累积只是通用状态机能力，不代表生产路径
+  允许跨 indication。生产队列的 lastInIndication 标记承担这一层约束。
+- 参考源码：
+  https://kernel.googlesource.com/pub/scm/linux/kernel/git/davem/net-next/+/69973b830859bc6529a7a0468ba0d80ee5117826/drivers/net/wireless/ath/ath10k/htt_rx.c
+  （ath10k_htt_rx_extract_amsdu() 与 ath10k_htt_rx_in_ord_ind()）。
+- 本次为协议语义复核与进度记录，没有改变 RX 行为；Native-Wi-Fi A-MSDU
+  仍 fail-closed，RX recycle 仍关闭。未执行本机编译、单测或硬件验证。
