@@ -11651,32 +11651,28 @@ runTxService()
             const Ath10k::TxSlot slot = txSlot();
             const UInt32 age = static_cast<UInt32>(ath10kElapsedMs(httTxStartAbs));
             if (Ath10k::txShouldReclaim(slot, age, 600)) {
+                // CE4 source-descriptor consumption only means the copy engine
+                // fetched the HTT command. It is NOT the HTT TX completion event:
+                // firmware may still be reading the payload/fragment DMA buffers.
+                // Therefore neither CE4 consumption nor elapsed time can release
+                // httTxOwned. Keep every management TX buffer pinned until the
+                // matching HTT completion arrives or a confirmed target reset
+                // provides a separate DMA-quiescence barrier.
+                managementStall = true;
                 if (!ce4DescriptorConsumed()) {
-                    // Timeout is not proof that CE4 stopped reading this DMA.
-                    // Keep httTxOwned and all backing buffers pinned until the
-                    // device advances its read index or a target reset is confirmed.
                     ++txCe4Stalls;
-                    managementStall = true;
                     if (age >= 3000 && !txCe4StallLogged) {
                         txCe4StallLogged = true;
                         joinStatus = "ce4-descriptor-stalled";
+                        ++mgmtTxTimeouts;
                         IOLog("Ath10kHal: CE4 描述符 %u 超过 3 s 未被消费；保留 DMA 所有权，等待设备复位\n",
                               httTxNext);
                     }
-                }
-                if (!managementStall) {
-                    httTxOwned = false;
-                    ++txWatchdogRecoveries;
-                    ++mgmtTxFailed;
+                } else if (age >= 3000 && !txCe4StallLogged) {
+                    txCe4StallLogged = true;
+                    joinStatus = "htt-tx-completion-stalled";
                     ++mgmtTxTimeouts;
-                    mgmtTxFailReason = "timeout";
-                    IOLog("Ath10kHal: 管理帧 TX 超时 id=%u age=%ums retry=%u\n",
-                          slot.id, age, mgmtRetryCount);
-                    if (Ath10k::txRetryAllowed(slot, 2) && mgmtRetryLength) {
-                        mgmtRetryPending = true;
-                        mgmtRetryDueAbs = mach_absolute_time() + 250ULL * 1000000ULL;
-                        scheduleTxService(250);
-                    }
+                    IOLog("Ath10kHal: CE4 已消费管理帧命令但超过 3 s 未收到 HTT 完成事件；仍保留 payload/fragment/command DMA\n");
                 }
             }
         }
@@ -11723,8 +11719,13 @@ runTxService()
 
 txServiceDone:
     txWorkRunning = false;
-    serviceMgmtQueue();
-    serviceDataQueue();
+    // A timed-out management frame remains DMA-owned. Do not immediately
+    // reschedule the queue in a tight loop; the periodic watchdog may retry
+    // event pumping, while all new TX submissions remain blocked.
+    if (!managementStall) {
+        serviceMgmtQueue();
+        serviceDataQueue();
+    }
 }
 
 void Ath10kHal::
