@@ -3869,6 +3869,15 @@ wmiPumpOnceBody(bool &gotEvent, bool *ce1BudgetExhausted)
                               ? Ath10k::wmiReadLE32(wmiEventRaw + 28)
                               : 0xffffffffu;
     }
+    if (wmiEvent.id == Ath10k::kWmiVdevStoppedEventId) {
+        ++vdevStopReplyEvents;
+        vdevStopReplied = true;
+        // A late stopped event after a previous timeout must restart cleanup.
+        if (vdevStopIssued && !shuttingDown) {
+            markConnectionCleanupPending();
+            scheduleJoinWork();
+        }
+    }
 
     // M1d58：PEER_STATE 事件（0x6005，参考实现标注为 informational）。
     // 它证明固件已经认可这个 peer，是 PEER_ASSOC 生效的间接证据。
@@ -7097,6 +7106,41 @@ waitForVdevStartReply(UInt32 timeoutMs)
     return false;
 }
 
+bool Ath10kHal::
+waitForVdevStopReply(UInt32 timeoutMs)
+{
+    if (vdevStopReplied)
+        return true;
+    if (!vdevStopIssued || timeoutMs == 0)
+        return false;
+
+    UInt64 start = 0;
+    absolutetime_to_nanoseconds(mach_absolute_time(), &start);
+    for (;;) {
+        bool gotEvent = false;
+        if (!wmiPumpOnce(gotEvent)) {
+            if (vdevStopReplied)
+                return true;
+            break;
+        }
+        if (vdevStopReplied) {
+            IOLog("Ath10kHal: VDEV_STOPPED received events=%u\n",
+                  vdevStopReplyEvents);
+            return true;
+        }
+
+        UInt64 now = 0;
+        absolutetime_to_nanoseconds(mach_absolute_time(), &now);
+        if ((now - start) / 1000000ULL >= timeoutMs)
+            break;
+        IOSleep(1);
+    }
+
+    IOLog("Ath10kHal: VDEV_STOPPED timed out (%u ms) issued=%d events=%u\n",
+          timeoutMs, (int)vdevStopIssued, vdevStopReplyEvents);
+    return false;
+}
+
 // 直接从 CE1 原始 HTC 包解析 peer-map（BootProbe waitPeerMap 的移植）。
 // 布局：f[8]=3, f[9]=vdev, f+10=peer id(u16), f+12..17=peer MAC。
 bool Ath10kHal::
@@ -7575,9 +7619,9 @@ cleanupPreviousConnection()
         }
         return result;
     };
-    if (!vdevStartIssued && !vdevStarted && !peerCreateIssued &&
-        !peerCreated && !peerCacheUsed && !peerMapped && !peerDeleteAwaiting &&
-        !trackedPeerForCleanup && !dataTxStillOwned)
+    if (!vdevStartIssued && !vdevStarted && !vdevStopIssued &&
+        !peerCreateIssued && !peerCreated && !peerCacheUsed && !peerMapped &&
+        !peerDeleteAwaiting && !trackedPeerForCleanup && !dataTxStillOwned)
         return finishCleanup(true);
     if (!wmiTxBuffer.allocated() || !wmiEndpoint || wmiEndpoint == 0xff)
         return finishCleanup(false);
@@ -7651,18 +7695,33 @@ cleanupPreviousConnection()
         }
         IOLockUnlock(txQueueLock);
     }
-    if (vdevStarted || vdevStartIssued) {
-        if (Ath10k::buildWmiVdevStop(buf, Ath10k::kWMICommandBufferBytes,
-                                     wmiEndpoint, static_cast<UInt8>(wmiSeq)) &&
-            submitConnectCommand(buf, 20, "VDEV_STOP")) {
-            vdevStarted = false;
-            vdevStartIssued = false;
-            vdevDownDone = false;
-            IOLog("Ath10kHal: VDEV_STOP ok\n");
-        } else {
-            IOLog("Ath10kHal: VDEV_STOP failed\n");
+    if (vdevStarted || vdevStartIssued || vdevStopIssued) {
+        if (!vdevStopIssued) {
+            // Reset the reply latch before submitting: the stopped event may
+            // arrive while submitConnectCommand is pumping CE2 credits.
+            vdevStopReplied = false;
+            vdevStopReplyEvents = 0;
+            if (!Ath10k::buildWmiVdevStop(buf, Ath10k::kWMICommandBufferBytes,
+                                         wmiEndpoint, static_cast<UInt8>(wmiSeq)) ||
+                !submitConnectCommand(buf, 20, "VDEV_STOP")) {
+                IOLog("Ath10kHal: VDEV_STOP submit failed; retain vdev state\n");
+                return finishCleanup(false);
+            }
+            vdevStopIssued = true;
+            IOLog("Ath10kHal: VDEV_STOP submitted; awaiting 0x5002 VDEV_STOPPED\n");
+        }
+
+        // Transport submission is not firmware completion. Keep the vdev
+        // state and TX gate until the matching asynchronous WMI event arrives.
+        if (!waitForVdevStopReply(5000)) {
+            joinStatus = "join-vdev-stop-no-reply";
             return finishCleanup(false);
         }
+        vdevStopIssued = false;
+        vdevStarted = false;
+        vdevStartIssued = false;
+        vdevDownDone = false;
+        IOLog("Ath10kHal: VDEV_STOP confirmed events=%u\n", vdevStopReplyEvents);
     }
     {
         IOLockLock(txQueueLock);
@@ -7772,6 +7831,9 @@ runJoinPrepareLocked()
     vdevStartReplied = false;
     vdevStartStatus = 0xffffffffu;
     vdevStartReplyEvents = 0;
+    vdevStopIssued = false;
+    vdevStopReplied = false;
+    vdevStopReplyEvents = 0;
     lastVdevStartChannel = c.channel;
     lastVdevStartFreq = Ath10k::connectFreq(c.channel);
     lastVdevStartPhyMode = Ath10k::connectPhyMode(c.channel, c.htEnabled,
@@ -8270,6 +8332,9 @@ publishScanResultsProperties()
     publishNumber(service, "ath10k-vdev-start-phy", lastVdevStartPhyMode);
     publishNumber(service, "ath10k-vdev-start-replied", vdevStartReplied ? 1 : 0);
     publishNumber(service, "ath10k-vdev-start-status", vdevStartStatus);
+    publishNumber(service, "ath10k-vdev-stop-issued", vdevStopIssued ? 1 : 0);
+    publishNumber(service, "ath10k-vdev-stop-replied", vdevStopReplied ? 1 : 0);
+    publishNumber(service, "ath10k-vdev-stop-reply-events", vdevStopReplyEvents);
     publishNumber(service, "ath10k-peer-mapped", peerMapped ? 1 : 0);
     publishNumber(service, "ath10k-peer-reused", peerReused);
     publishNumber(service, "ath10k-htt-peer-map-count", httPeerMapCount);
@@ -9931,8 +9996,8 @@ handleNewState(struct ieee80211com *ic, enum ieee80211_state nstate, int arg)
 
         // 清理调度只看固件状态，不能被 joinTriggered/joinStage 的
         // stale 复位挡住（P0-4）。
-        if (vdevStartIssued || vdevStarted || peerCreateIssued ||
-            peerCreated || peerCacheUsed || peerMapped) {
+        if (vdevStartIssued || vdevStarted || vdevStopIssued ||
+            peerCreateIssued || peerCreated || peerCacheUsed || peerMapped) {
             markConnectionCleanupPending();
             scheduleJoinWork();
         }
@@ -12898,6 +12963,9 @@ attach(IOPCIDevice *device)
     authFrameCount = 0;
     vdevStartReplied = false;
     vdevStartStatus = 0xffffffffu;
+    vdevStopIssued = false;
+    vdevStopReplied = false;
+    vdevStopReplyEvents = 0;
     peerMapped = false;
     peerId = 0xffff;
     peerVdevId = 0xff;

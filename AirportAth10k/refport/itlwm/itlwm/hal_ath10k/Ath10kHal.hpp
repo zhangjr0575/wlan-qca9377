@@ -778,6 +778,9 @@ public:
     bool   vdevStartReplied;                // 已收到 0x5001
     UInt32 vdevStartStatus;                 // 0x5001 里的 status（0 = 成功）
     UInt32 vdevStartReplyEvents;             // 0x5001 事件计数（任意泵线程记账）
+    bool   vdevStopIssued;                   // VDEV_STOP 已提交，等待 stopped event
+    bool   vdevStopReplied;                  // 已收到 WMI_TLV_VDEV_STOPPED_EVENTID
+    UInt32 vdevStopReplyEvents;              // 0x5002 事件计数
     bool   peerMapped;                      // 已收到 HTT type 3
     UInt16 peerId;                          // 固件分配的 peer id
     UInt32 httPeerMapCount;                 // 收到 HTT peer map 的次数
@@ -851,6 +854,7 @@ public:
     UInt8  wmiEventRaw[64];                 // 最近一条 WMI 事件原文（解析 0x5001 用）
     UInt32 wmiEventRawBytes;
     bool   waitForVdevStartReply(UInt32 timeoutMs);
+    bool   waitForVdevStopReply(UInt32 timeoutMs);
     bool   waitForPeerMapReply(UInt32 timeoutMs);
     bool   pumpCE1PeerMapRaw(bool &gotPacket);
     UInt32 keyInstalled, keyPairInstalled, keyGroupInstalled, keyFails;

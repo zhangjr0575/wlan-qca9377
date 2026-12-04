@@ -30,6 +30,7 @@ static constexpr UInt32 kWmiPeerAssocCmdId      = 0x6005;
 // M1d53：VDEV_START 的响应事件（参考实现把它当作 startReply 门禁）。
 // 少了这一步，认证帧会被固件接受但不上空口（真机 M1d52 现象）。
 static constexpr UInt32 kWmiVdevStartRespEventId = 0x5001;
+static constexpr UInt32 kWmiVdevStoppedEventId = 0x5002; // WMI_TLV_VDEV_STOPPED_EVENTID
 
 // ---------------------------------------------------------------------------
 // WMI ECHO（20 字节）—— 屏障命令
