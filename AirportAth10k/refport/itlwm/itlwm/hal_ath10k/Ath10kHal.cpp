@@ -7238,6 +7238,10 @@ cleanupPreviousConnection()
         dataTxStillOwned = dataTxStillOwned || dataTxSlots[i].owned;
     const bool managementTxStillOwned = httTxOwned;
     if (managementTxStillOwned) {
+        // The teardown request must also stop queued TX until a later cleanup
+        // retry; otherwise the completion callback could submit a fresh frame
+        // between this failed attempt and the next connection-state transition.
+        connectionCleanupBlocked = true;
         IOLockUnlock(txQueueLock);
         joinStatus = "mgmt-tx-dma-still-owned";
         IOLog("Ath10kHal: connection cleanup deferred; management HTT TX still owns DMA\n");
