@@ -11211,7 +11211,7 @@ publishPendingRxPaddrRefill()
             httRxWriteIdx, Ath10k::kHTTRingEntries)) {
         ++rxPaddrRecycleFailures;
         if (rxPaddrRefill.poisoned())
-            IOLog("Ath10kHal: RX refill producer-index visibility uncertain; recycling quarantined until RX ring reset\\n");
+            IOLog("Ath10kHal: RX refill producer-index visibility uncertain; RX pool processing quarantined until RX ring reset\n");
         return false;
     }
 
