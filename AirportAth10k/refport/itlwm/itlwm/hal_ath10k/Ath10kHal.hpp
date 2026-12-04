@@ -320,6 +320,7 @@ private:
     UInt32 deliverRxEthernetAmsduGroup();
 
     void retryPendingRxPaddr();
+    bool publishPendingRxPaddrRefill();
     bool deliverRx80211Frame(const UInt8 *frame, UInt32 length);
     bool deliverRxEthernetFrame(const UInt8 *frame, UInt32 length);
     bool submitMgmtFrame(const UInt8 *frame, UInt32 length);
@@ -646,6 +647,7 @@ public:
     Ath10kDMABuffer httRxPool;
     Ath10k::RXBufferOwnership<1023> httRxOwnership;
     Ath10k::RXOrderedQueue<1023> rxPaddrOrdered;
+    Ath10k::RXRefillQueue<1023> rxPaddrRefill;
     bool   httSetupOk;
     UInt32 httSetupStage;                  // 0 未开始，1 VERSION_REQ，2 RING_CFG，3 AGGR_CFG
     const char *httSetupStatus;

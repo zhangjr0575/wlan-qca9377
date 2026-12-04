@@ -4949,6 +4949,7 @@ runHTTRxSetup()
     }
     // RX_RING_CFG was submitted: firmware may now own the posted pool.
     rxPaddrOrdered.clear();
+    rxPaddrRefill.clear();
     httRxOwnership.resetFirmwarePosted();
 
     // 3) AGGR_CFG
@@ -10011,7 +10012,7 @@ runJoinWork()
                     break;
                 }
                 if (!cleanupPreviousConnection())
-                    IOLog("Ath10kHal: 异步清理上一轮 PEER/VDEV 未完全成功\\n");
+                    IOLog("Ath10kHal: 异步清理上一轮 PEER/VDEV 未完全成功\n");
                 joinLockRelease();
             }
             Ath10k::NewStateItem item;
@@ -10027,13 +10028,13 @@ runJoinWork()
             if (item.nstate == IEEE80211_S_AUTH) {
                 if (joinEnabled && !runJoinPrepare()) {
                     firmwareReady = false;
-                    IOLog("Ath10kHal: JOIN prepare FAILED status=%s（不推进到 AUTH）\\n",
+                    IOLog("Ath10kHal: JOIN prepare FAILED status=%s（不推进到 AUTH）\n",
                           joinStatus ? joinStatus : "?");
                 }
             } else if (item.nstate == IEEE80211_S_RUN) {
                 if (joinEnabled && !runJoinComplete()) {
                     firmwareReady = false;
-                    IOLog("Ath10kHal: JOIN complete FAILED status=%s\\n",
+                    IOLog("Ath10kHal: JOIN complete FAILED status=%s\n",
                           joinStatus ? joinStatus : "?");
                 }
             }
@@ -10042,7 +10043,7 @@ runJoinWork()
             // 之前即使 prepare 失败也照样 defaultNewState(AUTH)，net80211 于是发出
             // 认证帧（真机 M1d53：auth-frame-count=1 但 peer-mapped=0），AP 不可能响应。
             if (!firmwareReady) {
-                IOLog("Ath10kHal: 连接准备失败，退回 SCAN（state=%d）\\n", (int)ic.ic_state);
+                IOLog("Ath10kHal: 连接准备失败，退回 SCAN（state=%d）\n", (int)ic.ic_state);
                 // 不能调用 net80211 默认回调（它不会回调 ath_newstate，
                 // P0-1）。走自己的 SCAN 分支，复位 join 状态并排清理。
                 handleNewState(&ic, IEEE80211_S_SCAN, item.arg);
@@ -10051,7 +10052,7 @@ runJoinWork()
 
             // 固件就绪后才推进 net80211 状态机（与 iwx/iwm 一致）
             const enum ieee80211_state ns = static_cast<enum ieee80211_state>(item.nstate);
-            IOLog("Ath10kHal: newstate -> %d（worker 转交 net80211）\\n", (int)ns);
+            IOLog("Ath10kHal: newstate -> %d（worker 转交 net80211）\n", (int)ns);
             const int nsResult = defaultNewState ? defaultNewState(&ic, ns, item.arg) : 0;
             if (ns == IEEE80211_S_RUN && nsResult == 0)
                 ++joinEnteredRun;
@@ -10941,6 +10942,7 @@ repostHttRxRing()
             break;
         }
         rxPaddrOrdered.clear();
+        rxPaddrRefill.clear();
         rxAmsduGroup.clear();
         rxAmsduPeerId = 0xffff;
         rxAmsduVdevId = rxAmsduTid = 0xff;
@@ -10997,28 +10999,34 @@ serviceHttRxIndication(const UInt8 *f, UInt32 bytes)
 void Ath10kHal::
 retryPendingRxPaddr()
 {
-    if (rxPaddrOrdered.empty() || !httRxPool.allocated())
-        return;
-    // One coherent pool sync covers this ordered work list. On failure,
-    // retain the exact head and every later entry for the next RX pump.
-    if (!httRxPool.syncFromDevice()) {
-        ++rxPaddrPoolSyncFailures;
-        return;
-    }
+    if (!httRxPool.allocated() || rxPaddrRefill.poisoned())
+        return; // ambiguous producer-index visibility quarantines RX until ring reset
 
-    Ath10k::RXPendingBuffer item{};
-    while (rxPaddrOrdered.peek(item)) {
-        ++rxPaddrPendingRetries;
-        if (!serviceOneRxPaddr(item.id, item.status, item.msduLength,
-                               item.peerId, item.vdevId, item.tid,
-                               item.lastInIndication))
-            break; // not-DONE/uncertain head blocks every later entry
-        if (!rxPaddrOrdered.commitHead(item)) {
-            ++rxPaddrOwnershipErrors;
-            ++rxDropped;
-            break;
+    if (!rxPaddrOrdered.empty()) {
+        // One coherent pool sync covers this ordered work list. On failure,
+        // retain the exact head and every later entry for the next RX pump.
+        if (!httRxPool.syncFromDevice()) {
+            ++rxPaddrPoolSyncFailures;
+            return;
+        }
+
+        Ath10k::RXPendingBuffer item{};
+        while (rxPaddrOrdered.peek(item)) {
+            ++rxPaddrPendingRetries;
+            if (!serviceOneRxPaddr(item.id, item.status, item.msduLength,
+                                   item.peerId, item.vdevId, item.tid,
+                                   item.lastInIndication))
+                break; // not-DONE/uncertain head blocks every later entry
+            if (!rxPaddrOrdered.commitHead(item)) {
+                ++rxPaddrOwnershipErrors;
+                ++rxDropped;
+                break;
+            }
         }
     }
+
+    // Retry previously queued descriptors even when no new PADDR entry arrived.
+    publishPendingRxPaddrRefill();
 }
 
 void Ath10kHal::
@@ -11119,41 +11127,97 @@ recycleRxPaddrBuffer(UInt32 id)
     if (!rxRecycleEnabled)
         return true;
     if (!httRxRing.allocated() || !httRxIndex.allocated() ||
-        !httRxOwnership.isHostOwned(id)) {
+        !httRxPool.allocated() || !httRxOwnership.isHostOwned(id) ||
+        !rxPaddrRefill.push(id)) {
         ++rxPaddrRecycleFailures;
         return false;
     }
-
-    const UInt32 mask = Ath10k::kHTTRingEntries - 1u;
-    auto *ring = static_cast<UInt8 *>(httRxRing.virtualAddress());
-    const UInt32 writeSlot = httRxWriteIdx & mask;
-    const UInt32 nextWrite = (httRxWriteIdx + 1u) & mask;
-    Ath10k::htcWriteLE32(ring + 4 * writeSlot,
-        static_cast<UInt32>(httRxPool.dmaAddress() +
-                            static_cast<UInt64>(id) * Ath10k::kHTTRxBufferBytes));
-    if (httRxIds)
-        httRxIds[writeSlot] = static_cast<UInt16>(id);
-
-    OSSynchronizeIO();
-    if (!httRxRing.syncForDevice()) {
-        ++rxPaddrRecycleFailures;
-        return false;
-    }
-    Ath10k::htcWriteLE32(static_cast<UInt8 *>(httRxIndex.virtualAddress()),
-                         nextWrite);
-    OSSynchronizeIO();
-    if (!httRxIndex.syncForDevice()) {
-        ++rxPaddrRecycleFailures;
-        return false;
-    }
-    if (!httRxOwnership.repostToFirmware(id)) {
-        ++rxPaddrOwnershipErrors;
-        ++rxPaddrRecycleFailures;
-        return false;
-    }
-    httRxWriteIdx = nextWrite;
-    ++rxPaddrRecycled;
+    // Queue only. retryPendingRxPaddr() publishes after the ordered RX batch
+    // has been processed, keeping DMA ownership changes in one place.
     return true;
+}
+
+bool Ath10kHal::
+publishPendingRxPaddrRefill()
+{
+    if (!rxRecycleEnabled || rxPaddrRefill.empty() ||
+        rxPaddrRefill.poisoned())
+        return false;
+
+    struct Publisher {
+        Ath10kDMABuffer &ring;
+        Ath10kDMABuffer &index;
+        Ath10kDMABuffer &pool;
+        UInt16 *ids;
+
+        bool canPublish(const UInt16 *bufferIds, UInt32 count,
+                        UInt32 writeIndex, UInt32 ringEntries) const
+        {
+            return bufferIds && count != 0 && count <= ringEntries &&
+                   writeIndex < ringEntries &&
+                   ringEntries == Ath10k::kHTTRingEntries &&
+                   ring.allocated() && index.allocated() && pool.allocated() &&
+                   ring.virtualAddress() && index.virtualAddress() && ids &&
+                   ring.length() >= static_cast<UInt64>(ringEntries) * sizeof(UInt32) &&
+                   index.length() >= sizeof(UInt32);
+        }
+
+        bool writeRing(const UInt16 *bufferIds, UInt32 count,
+                       UInt32 writeIndex, UInt32 ringEntries)
+        {
+            if (!canPublish(bufferIds, count, writeIndex, ringEntries))
+                return false;
+            auto *entries = static_cast<UInt8 *>(ring.virtualAddress());
+            const UInt32 mask = ringEntries - 1u;
+            for (UInt32 i = 0; i < count; ++i) {
+                const UInt32 slot = (writeIndex + i) & mask;
+                const UInt32 id = bufferIds[i];
+                Ath10k::htcWriteLE32(
+                    entries + static_cast<UInt64>(slot) * sizeof(UInt32),
+                    static_cast<UInt32>(pool.dmaAddress() +
+                        static_cast<UInt64>(id) * Ath10k::kHTTRxBufferBytes));
+                ids[slot] = static_cast<UInt16>(id);
+            }
+            return true;
+        }
+
+        bool syncRing()
+        {
+            OSSynchronizeIO();
+            return ring.syncForDevice();
+        }
+
+        bool writeIndex(UInt32 nextIndex)
+        {
+            Ath10k::htcWriteLE32(static_cast<UInt8 *>(index.virtualAddress()),
+                                 nextIndex);
+            OSSynchronizeIO();
+            return true;
+        }
+
+        Ath10k::RXIndexSyncResult syncIndex()
+        {
+            // IODMACommand exposes only success/failure here. A failed sync
+            // cannot prove that firmware did not observe the new producer index.
+            return index.syncForDevice()
+                ? Ath10k::RXIndexSyncResult::Published
+                : Ath10k::RXIndexSyncResult::Uncertain;
+        }
+    } publisher{httRxRing, httRxIndex, httRxPool, httRxIds};
+
+    const UInt32 queuedBefore = rxPaddrRefill.count();
+    if (!Ath10k::publishRXRefillBatch<1023, 64>(
+            rxPaddrRefill, httRxOwnership, publisher,
+            httRxWriteIdx, Ath10k::kHTTRingEntries)) {
+        ++rxPaddrRecycleFailures;
+        if (rxPaddrRefill.poisoned())
+            IOLog("Ath10kHal: RX refill producer-index visibility uncertain; recycling quarantined until RX ring reset\\n");
+        return false;
+    }
+
+    const UInt32 published = queuedBefore - rxPaddrRefill.count();
+    rxPaddrRecycled += published;
+    return published != 0;
 }
 
 void Ath10kHal::
@@ -12737,6 +12801,7 @@ attach(IOPCIDevice *device)
     rxPaddrRecycleFailures = 0;
     rxPaddrPoolSyncFailures = 0;
     rxPaddrOrdered.clear();
+    rxPaddrRefill.clear();
     rxPaddrPendingRetries = rxPaddrPendingDrops = rxPaddrPendingHigh = 0;
     rxAmsduGroup.clear();
     rxAmsduPeerId = 0xffff;
