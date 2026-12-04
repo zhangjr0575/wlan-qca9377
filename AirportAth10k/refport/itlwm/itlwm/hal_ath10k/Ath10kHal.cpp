@@ -3802,8 +3802,23 @@ wmiPumpOnceBody(bool &gotEvent)
         return false;
     }
 
-    if (wmiEvent.creditsReturned)
+    if (wmiEvent.creditsReturned) {
         ++wmiCreditApplied;
+        // A deferred peer/VDEV teardown may have stopped only because the
+        // previous WMI command could not reserve credits. A later credit
+        // return is a concrete retry opportunity; serialize the retry on the
+        // join worker, never from inside the CE2 event parser.
+        bool cleanupBlocked = false;
+        if (txQueueLock) {
+            IOLockLock(txQueueLock);
+            cleanupBlocked = connectionCleanupBlocked;
+            IOLockUnlock(txQueueLock);
+        }
+        if (cleanupBlocked && !shuttingDown) {
+            markConnectionCleanupPending();
+            scheduleJoinWork();
+        }
+    }
 
     if (wmiEvent.trailerOnly) {
         IOLog("Ath10kHal: WMI credit-only frame bytes=%u credits=%u/%u outstanding=%u\n",
