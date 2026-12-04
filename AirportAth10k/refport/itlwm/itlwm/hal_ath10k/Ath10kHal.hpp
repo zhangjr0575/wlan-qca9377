@@ -758,6 +758,8 @@ public:
     Ath10k::RXAMSDUGroup<kRxAmsduMaxMembers> rxAmsduGroup;
     UInt16 rxAmsduPeerId;
     UInt8 rxAmsduVdevId, rxAmsduTid;
+    // Set by connection-state callbacks; consumed only by the serialized WMI/RX pump.
+    bool rxAmsduResetPending = false;
     UInt32 rxAmsduGroupsStarted, rxAmsduGroupsCompleted;
     UInt32 rxAmsduGroupsDropped, rxAmsduMembersDelivered;
     UInt32 rxPaddrPendingRetries, rxPaddrPendingDrops, rxPaddrPendingHigh;
