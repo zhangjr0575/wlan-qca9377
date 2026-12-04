@@ -12626,7 +12626,15 @@ attach(IOPCIDevice *device)
 void Ath10kHal::
 detach(IOPCIDevice *device)
 {
-    shuttingDown = true;
+    // Publish shutdown under the same lock used by scheduleJoinWork(), so
+    // no producer can pass the shutdown check while detach is stopping calls.
+    if (stateQueueLock) {
+        IOSimpleLockLock(stateQueueLock);
+        shuttingDown = true;
+        IOSimpleLockUnlock(stateQueueLock);
+    } else {
+        shuttingDown = true;
+    }
     if (bringUpCall) {
         // M1d119：cancel 不等于线程已退出；bring-up 也会调用 wmiPumpOnce/
         // armWmiRx 并访问 DMA 缓冲，必须等它真正结束后才能 releaseAll()。
