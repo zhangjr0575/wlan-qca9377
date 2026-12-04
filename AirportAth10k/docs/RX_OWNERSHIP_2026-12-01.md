@@ -520,3 +520,40 @@ A source-level audit of the production HAL established the following facts:
 - Re-enable only after production uses the bounded refill transaction with a
   proven index-publication visibility/quiesce contract and reset recovery.
   No build or test has been run for this change.
+
+## Production A-MSDU integration review (2026-12-04)
+
+A follow-up source review of the current Sequoia production HAL
+(`refport/itlwm/itlwm/hal_ath10k/Ath10kHal.cpp`) supersedes the earlier
+statement that PADDR entries are still dispatched independently:
+
+- `serviceHttRxPaddr()` now validates and transfers ownership for the complete
+  indication, then inserts its entries into the serialized ordered queue.
+  `retryPendingRxPaddr()` synchronizes the pool once for the queued batch and
+  processes only the ordered head; a not-DONE head blocks later entries.
+- `serviceOneRxPaddr()` reads `RX_MSDU_END_INFO0_FIRST_MSDU` /
+  `LAST_MSDU` through the shared `RXAMSDUGroup` accumulator. It binds an
+  incomplete group to the PADDR peer/vdev/TID context and refuses to carry a
+  group across the end of one indication.
+- Ethernet-II groups are validated member-by-member (host ownership, DONE,
+  first/last boundary, decap format and PADDR payload length), and all BSD
+  mbufs are allocated/copied before the group is submitted to `if_input()`.
+  This avoids delivering a prefix when a later member is malformed or cannot
+  be allocated. Each Ethernet subframe is delivered as its own Ethernet packet.
+- Native-Wi-Fi A-MSDU groups are deliberately dropped: the current code does
+  not synthesize the per-subframe 802.11/QoS/security context required by
+  net80211. RAW and SNAP/LLC remain fail-closed. Fragment and offload
+  indications remain unsupported and are dropped.
+- On malformed/incomplete groups, the whole accumulated group is dropped.
+  Buffers remain host-owned because production RX recycle is still disabled.
+  The opt-in recycle code queues processed members only after CPU reads and
+  delivery/copy work have completed; it is not enabled or validated for use.
+
+The current code therefore has a bounded normal-mode A-MSDU grouping and
+Ethernet-II delivery path, but this is source-level progress only. Remaining
+gates are: verify the QCA9377 firmware's descriptor offset/bit semantics on
+hardware; confirm that a PADDR indication always contains a complete A-MSDU;
+exercise malformed, not-DONE, queue-pressure and reset interleavings; implement
+or explicitly continue to reject Native-Wi-Fi A-MSDU, RAW/SNAP and legacy
+`RX_FRAG_IND`; run the full host checks and Sequoia Release build; and only
+then perform controlled USB-EFI RX validation with recycling disabled.
