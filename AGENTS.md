@@ -35,7 +35,9 @@
 - `Ath10kMac/`、`itlwm/` 只允许读取、搜索、编译期引用头文件。
 - 严禁修改、格式化、删除、移动、重命名参考项目中的任何文件。
 - 需要移植时先复制到本项目（例如 `src/m3/port/`），在副本上适配。
-- 任何提交/交付前运行 `make check-refs`，必须保持通过。
+- `make check-refs` 仅是**可选的参考目录完整性审计**，不是构建、单测、CI 或提交的前置条件；不得因参考目录缺少文档、CI workflow、issue template、`.git` 元数据或其他非构建文件而阻断开发。禁止为了让该审计通过而修改参考快照或擅自补齐参考仓库文件。
+- `Ath10kMac/` 与 `itlwm/` 两个外部项目本体只供阅读和查证，不作为本项目的构建目标，不运行它们自己的构建流程，也不把它们的工作流/测试纳入 `make check`。本项目内 `refport/` 是已纳入本项目版本管理的移植工作区，属于 `AirportAth10k` 自身源码；不要把它与外部只读参考目录 `../itlwm/` 混为一谈。
+- 若构建确实需要独立 SDK 或接口声明，必须明确依赖的是具体 SDK/头文件/库，而不是构建外部参考项目本身；缺少实际必需的 SDK 文件时，才由对应构建目标报错。
 
 ## 3. 当前状态（以 docs/PROGRESS.md 为准）
 
@@ -71,7 +73,7 @@ src/m3/port/
 cd /Users/zhangjr/Desktop/vibe-coding/wlan-qca9377-dsh/AirportAth10k
 
 make check          # 宿主机测试 + ABI/编译检查
-make check-refs     # 确认参考项目未被修改
+make check-refs     # 可选：参考目录完整性审计，不是构建前置条件
 make bootprobe-firmware
 ```
 
@@ -180,6 +182,7 @@ ioreg -l -p IOService | grep -A650 'pci168c,42' | grep 'Ath10k'
 ## 9. 文档与交付
 
 - 进度更新到 `docs/PROGRESS.md`。
+- 常规提交/交付验证以 `make check` 和目标专项测试为准；`make check-refs` 仅在主动审计参考目录是否被改动时手动运行，不得作为 `make check`、CI 或提交门禁。
 - 重大设计/移植计划更新到 `docs/m3-port-plan.md`。
 - 测试脚本只保留当前 frontier；已调通点封装进 `prepare`。
 - 部署/回滚命令写入文档。
