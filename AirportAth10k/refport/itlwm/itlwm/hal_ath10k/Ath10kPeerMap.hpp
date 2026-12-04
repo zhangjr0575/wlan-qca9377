@@ -7,13 +7,13 @@ struct PeerMapRecord { uint8_t vdevId = 0xff; uint8_t mac[6] = {}; };
 enum class PeerMapInsertResult : uint8_t { Added, Duplicate, InvalidId, Conflict, Poisoned };
 enum class PeerMapRemoveResult : uint8_t { Removed, Unknown, InvalidId, Poisoned };
 
-// A peer delete is complete only after an owned pump has observed an empty
-// CE1/CE2 pass and the tracked peer is absent. Busy pump ownership or any RX
-// activity means the caller must keep draining instead of trusting a snapshot.
+// A peer delete may complete only after the current thread owned the pump,
+// the CE1 two-packet budget did not truncate its current backlog, and the
+// peer tracker is empty. Ordinary RX/TX activity is allowed in the same pass.
 inline bool peerDeleteCanComplete(bool peerStillMapped, bool pumpBusy,
-                                  bool rxActivity)
+                                  bool ce1BudgetExhausted)
 {
-    return !peerStillMapped && !pumpBusy && !rxActivity;
+    return !peerStillMapped && !pumpBusy && !ce1BudgetExhausted;
 }
 
 // Fixed-size mirror of the firmware peer-id map. The caller serializes every

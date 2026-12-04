@@ -3704,11 +3704,13 @@ wmiPumpExit()
 // 非 owner 线程立即返回（不睡眠、不抢 joinLock），由 owner 继续处理事件；
 // owner 同线程重入允许（EAPOL → net80211 → set_key → wmiSubmitAndReclaim）。
 bool Ath10kHal::
-wmiPumpOnce(bool &gotEvent, bool *pumpBusy)
+wmiPumpOnce(bool &gotEvent, bool *pumpBusy, bool *ce1BudgetExhausted)
 {
     gotEvent = false;
     if (pumpBusy)
         *pumpBusy = false;
+    if (ce1BudgetExhausted)
+        *ce1BudgetExhausted = false;
     if (shuttingDown)
         return false;
     if (!wmiPumpStateLock) {
@@ -3721,18 +3723,20 @@ wmiPumpOnce(bool &gotEvent, bool *pumpBusy)
             *pumpBusy = true;
         return true;
     }
-    const bool ok = wmiPumpOnceBody(gotEvent);
+    const bool ok = wmiPumpOnceBody(gotEvent, ce1BudgetExhausted);
     wmiPumpExit();
     return ok;
 }
 
 bool Ath10kHal::
-wmiPumpOnceBody(bool &gotEvent)
+wmiPumpOnceBody(bool &gotEvent, bool *ce1BudgetExhausted)
 {
     static constexpr UInt32 kRxCE = 2;
 
     ++wmiPumpCalls;
     gotEvent = false;
+    if (ce1BudgetExhausted)
+        *ce1BudgetExhausted = false;
     if (!sampleFirmwareIndicator())
         return false;
 
@@ -3740,16 +3744,22 @@ wmiPumpOnceBody(bool &gotEvent)
     // This executes inside the WMI pump's serialized ownership gate.
     retryPendingRxPaddr();
 
-    // CE1 可能积压多包 trailer，最多取两包，避免饿死 CE2
+    // CE1 可能积压多包 trailer，最多取两包，避免饿死 CE2。若两次都
+    // 读到包，则该预算可能截断当前 backlog，peer teardown 不可用空快照。
+    bool ce1BudgetWasExhausted = true;
     for (UInt32 i = 0; i < 2; ++i) {
         bool hasPacket = false;
         if (!htcRuntimePump(hasPacket))
             return false;
         if (hasPacket)
             gotEvent = true; // CE1/HTT traffic is activity even without a CE2 WMI event.
-        if (!hasPacket)
+        if (!hasPacket) {
+            ce1BudgetWasExhausted = false;
             break;
+        }
     }
+    if (ce1BudgetExhausted)
+        *ce1BudgetExhausted = ce1BudgetWasExhausted;
 
     if (!wmiEnsureRxArmed()) {
         wmiEventStatus = "wmi-rx-arm-failed";
@@ -7287,21 +7297,23 @@ waitForPeerUnmapReply(const UInt8 *mac, UInt8 vdevId, UInt32 timeoutMs)
         if (poisoned) { joinStatus = "peer-map-tracker-poisoned"; return false; }
         if (shuttingDown) return false;
 
-        // PEER_MAP can already be queued on CE1 even when the software tracker
-        // is still empty. Require an owned pump pass that observes no CE1 or
-        // CE2 traffic before treating an empty map as proof of deletion.
+        // PEER_MAP can already be queued behind the normal CE1 two-packet
+        // budget while the software tracker is still empty. Do not accept an
+        // empty snapshot until this owned pass observed CE1 queue exhaustion.
+        // Unrelated RX/TX traffic in a drained pass must not block teardown.
         bool gotEvent = false;
         bool pumpBusy = false;
-        if (!wmiPumpOnce(gotEvent, &pumpBusy)) {
+        bool ce1BudgetExhausted = false;
+        if (!wmiPumpOnce(gotEvent, &pumpBusy, &ce1BudgetExhausted)) {
             joinStatus = "peer-unmap-pump-failed";
             return false;
         }
-        if (!pumpBusy && !gotEvent) {
+        if (!pumpBusy && !ce1BudgetExhausted) {
             IOLockLock(txQueueLock);
-            const bool stillMappedAfterIdle = peerMapTracker.hasMac(mac, vdevId);
+            const bool stillMappedAfterDrain = peerMapTracker.hasMac(mac, vdevId);
             IOLockUnlock(txQueueLock);
-            if (Ath10k::peerDeleteCanComplete(stillMappedAfterIdle,
-                                              pumpBusy, gotEvent))
+            if (Ath10k::peerDeleteCanComplete(stillMappedAfterDrain,
+                                              pumpBusy, ce1BudgetExhausted))
                 return true;
         }
         UInt64 now = 0;
@@ -7315,7 +7327,7 @@ waitForPeerUnmapReply(const UInt8 *mac, UInt8 vdevId, UInt32 timeoutMs)
                   timeoutMs);
             return false;
         }
-        if (!gotEvent) IOSleep(1);
+        IOSleep(1);
     }
 }
 

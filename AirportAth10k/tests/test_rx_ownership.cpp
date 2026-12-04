@@ -245,6 +245,7 @@ void testRxAMSDUGroup() {
 }
 
 void testPeerMapTracker() {
+    // Third predicate is CE1 backlog saturation, not any RX/TX activity.
     CHECK(Ath10k::peerDeleteCanComplete(false, false, false));
     CHECK(!Ath10k::peerDeleteCanComplete(true, false, false));
     CHECK(!Ath10k::peerDeleteCanComplete(false, true, false));
