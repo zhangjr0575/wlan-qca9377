@@ -42,7 +42,7 @@ inline bool txCompletionMatches(const TxSlot &s, UInt16 reported)
     return s.owned && reported == s.id;
 }
 
-// 是否已超过回收预算（itlwm 用每队列计数器，这里用毫秒预算，语义一致）。
+// 是否已超过超时检测阈值；这只触发停滞处理，不代表 DMA 所有权可以释放。
 inline bool txShouldReclaim(const TxSlot &s, UInt32 ageMs, UInt32 budgetMs)
 {
     return s.owned && ageMs >= budgetMs;
