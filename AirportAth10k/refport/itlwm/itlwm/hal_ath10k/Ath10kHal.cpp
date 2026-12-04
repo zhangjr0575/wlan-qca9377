@@ -11533,7 +11533,7 @@ runRxPump()
     rxPumpRunning = false;
 }
 
-// 管理帧超时后交给 tx task 判定；数据帧只补泵完成事件，绝不按时间回收 DMA。
+// 管理帧超时只触发 DMA 保留/事件补泵；数据帧也绝不按时间回收 DMA。
 void Ath10kHal::
 serviceTxWatchdog()
 {
@@ -11641,8 +11641,8 @@ runTxService()
         }
     }
 
-    // 2) 仅管理帧允许超时回收。数据帧的 Payload/Fragment/Command 在 HTT
-    //    TX_COMPL 到达前必须保持不动，否则会覆盖固件仍在读取的 DMA 内容。
+    // 2) 管理帧超时只用于识别停滞并继续补泵，不代表可以回收 DMA。
+    //    数据帧的 Payload/Fragment/Command 同样必须等 HTT TX_COMPL。
     bool managementStall = false;
     if (managementTxOwned()) {
         if (txQueueLock)
@@ -11719,10 +11719,13 @@ runTxService()
 
 txServiceDone:
     txWorkRunning = false;
-    // A timed-out management frame remains DMA-owned. Do not immediately
-    // reschedule the queue in a tight loop; the periodic watchdog may retry
-    // event pumping, while all new TX submissions remain blocked.
-    if (!managementStall) {
+    // A timed-out management frame remains DMA-owned. Keep polling for its
+    // completion at a bounded interval, but do not reschedule TX queues or
+    // allow any new submission while the shared management buffers are pinned.
+    if (managementStall) {
+        if (!shuttingDown)
+            scheduleTxService(1000);
+    } else {
         serviceMgmtQueue();
         serviceDataQueue();
     }
