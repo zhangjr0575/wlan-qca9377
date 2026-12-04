@@ -12991,6 +12991,7 @@ attach(IOPCIDevice *device)
     rxAmsduGroup.clear();
     rxAmsduPeerId = 0xffff;
     rxAmsduVdevId = rxAmsduTid = 0xff;
+    rxAmsduResetPending = false;
     rxAmsduGroupsStarted = rxAmsduGroupsCompleted = 0;
     rxAmsduGroupsDropped = rxAmsduMembersDelivered = 0;
     lastScanRoundEndTick = 0;
