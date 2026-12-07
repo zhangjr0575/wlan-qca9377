@@ -1658,3 +1658,30 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   `b9bc354a7921e311cca17807b147da0d552c1393`.
 - Source review only; no local build, host tests, Sequoia build, or hardware
   validation has been run.
+
+
+## 2026-12-07 data TX retry budget and completion-status semantics
+
+- Rechecked the data `TX_COMPL_IND` status field against Linux ath10k
+  `htt.h` / `htt_rx.c`: status values distinguish OK, DISCARD, NO_ACK,
+  and POSTPONE (the latter is documented for high-latency operation).
+  Linux maps NO_ACK separately from DISCARD; a nonzero status therefore does
+  not prove that firmware never transmitted the frame. In particular, blindly
+  replaying NO_ACK at the Ethernet layer could duplicate traffic.
+- Kept completion-status failures diagnostic-only for now. The existing
+  per-status histogram and last-status fields are retained; no completion
+  failure is automatically replayed until QCA9377 firmware-specific semantics
+  are validated on hardware.
+- Found a separate retry-loop issue in the deterministic pre-doorbell
+  preservation added earlier: a permanently failing condition could cycle a
+  frame through the bounded staging ring indefinitely. Added a per-entry retry
+  count to `dataSkip`, preserved it across EAPOL-priority and ordinary dequeue
+  paths, and capped deterministic submit retries at two additional attempts.
+  Fresh frames staged during the RSN handshake start with a zero retry count.
+  Exhaustion is an explicit `dataTxDropped` event with
+  `data-tx-retry-limit`; uncertain doorbell outcomes remain non-replayable.
+- Code commits:
+  `7f8e6994401727af26870fe470f8ca0785fc698e`,
+  `29e532d505bad2efd095f1e4afe6e64abdb3e24b`.
+- Source review only: no local compile, host tests, Sequoia build, or hardware
+  validation has been run for these changes.
