@@ -1182,7 +1182,8 @@ public:
     bool   txWatchdogBusy;                  // 避免 watchdog 内部递归
     // M1d50：TX 超时恢复放到独立 thread_call（对齐 itlwm：watchdog 里不做重活）
     thread_call_t txCall;
-    volatile bool txWorkRunning;
+    bool txWorkRunning;                 // protected by stateQueueLock
+    bool txWorkRerunPending;             // coalesces concurrent worker entries
     UInt32 txServiceRuns;
     // TX 队列串行锁（可睡眠 IOLock）：串行化三个并发入口对 httTxOwned/CE4
     // 唯一在途槽的争用。ce4Submit 内部有 IOSleep 等待，不能用自旋锁。
