@@ -1732,3 +1732,25 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   `ed1a2d95e113cde0078de993685926f4ffa9f8a7`,
   `8f8bc464dc0b8437bd9dbe92a15cdb79ad6cbe77`.
 - Static review only; compilation and runtime validation remain pending.
+
+## 2026-12-07 data TX slot teardown and completion-lock audit
+
+- Followed the four-slot data TX lifecycle from allocation and submit through
+  TX_COMPL_IND, watchdog retention, detach quiesce, and releaseAll().
+  Slot ownership remains serialized by txQueueLock; a completion releases
+  only an exact matching owned ID, while an uncertain CE4 doorbell retains
+  the slot and DMA until completion or confirmed target reset. The watchdog
+  reports stalled ownership but does not time-release DMA.
+- Found a resource-lifecycle omission: management TX buffers and the lazily
+  allocated per-slot data TX payload/fragment/command buffers were not
+  explicitly released by releaseAll(). Added idempotent releases for all
+  TX DMA buffers and reset the host slot bookkeeping after workers have been
+  stopped and target DMA has been quiesced. This prevents allocations leaking
+  across detach/reattach.
+- Hardened TX_COMPL_IND against a missing txQueueLock: because data slot
+  submit is impossible without that lock, the event now returns without
+  touching completion counters or ownership state rather than using an
+  unsynchronized fallback.
+- Code commit: `bb19c730e5f619517b4fd1c239a21f6d842b61c7`.
+- Static source review only. No local compile, host tests, Sequoia build, or
+  hardware validation has been run for this change.
