@@ -12786,14 +12786,13 @@ runTxService()
     }
 
 txServiceDone:
-    IOSimpleLockLock(stateQueueLock);
-    txWorkRunning = false;
-    const bool rerunTxWorker = txWorkRerunPending && !shuttingDown;
-    txWorkRerunPending = false;
-    IOSimpleLockUnlock(stateQueueLock);
+    // Keep the execution guard through queue servicing. Clearing it before
+    // serviceMgmtQueue()/serviceDataQueue() would let a concurrently entered
+    // callback overlap those final submissions with a second worker body.
+    // Any entry during this tail section is coalesced into rerunPending.
     // A timed-out management frame remains DMA-owned. Keep polling for its
-    // completion/watchdog path instead of rescheduling TX queues or allowing
-    // any new submission while the shared management buffers are pinned.
+    // completion/watchdog path instead of rescheduling queues or allowing a
+    // new submission while the shared management buffers are pinned.
     if (managementStall) {
         if (!shuttingDown)
             scheduleTxService(1000);
@@ -12801,6 +12800,11 @@ txServiceDone:
         serviceMgmtQueue();
         serviceDataQueue();
     }
+    IOSimpleLockLock(stateQueueLock);
+    txWorkRunning = false;
+    const bool rerunTxWorker = txWorkRerunPending && !shuttingDown;
+    txWorkRerunPending = false;
+    IOSimpleLockUnlock(stateQueueLock);
     if (rerunTxWorker)
         scheduleTxService();
 }
