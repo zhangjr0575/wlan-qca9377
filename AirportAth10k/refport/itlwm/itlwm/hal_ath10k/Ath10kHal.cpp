@@ -6364,7 +6364,7 @@ scanTick()
     // M1d85（实验）：ASSOC 状态下如果 1 秒内没等到关联响应，就用下一个 IE 变体重发。
     // net80211 的认证/关联只发一次、超时约 5 s 就退回扫描；这里补一次重发，
     // 既能让"变体扫描"在开机后一轮内跑完，也顺便验证"帧丢失"的可能性。
-    if (joinAssocVariants && ic.ic_state == IEEE80211_S_ASSOC &&
+    if (joinAssocVariants && !mgmtRetryPending && ic.ic_state == IEEE80211_S_ASSOC &&
         assocOriginalLength >= 28 &&
         assocOriginalLength <= sizeof(assocOriginalBuffer) &&
         assocTxCount > 0 && assocTxCount < 6 &&
@@ -12616,7 +12616,7 @@ runTxService()
     }
 
     // M1d95：关联响应丢失时的定向重发（scanTick 只置位，这里在 txCall 上发送）。
-    if (assocRetryWanted && !managementTxOwned() && assocRetryEnabled && !joinAssocVariants &&
+    if (assocRetryWanted && !mgmtRetryPending && !managementTxOwned() && assocRetryEnabled && !joinAssocVariants &&
         ic.ic_state == IEEE80211_S_ASSOC && !assocRespSeen &&
         assocOriginalLength >= 28 &&
         assocOriginalLength <= sizeof(assocOriginalBuffer) &&
