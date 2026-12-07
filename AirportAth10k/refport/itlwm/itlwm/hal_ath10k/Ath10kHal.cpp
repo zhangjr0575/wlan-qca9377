@@ -12374,8 +12374,12 @@ handleHTTMessage(const UInt8 *f, UInt32 bytes)
     }
     if (type == 0x07) {                      // TX_COMPL_IND（数据帧发送完成）
         const UInt32 count = f[10];
-        if (txQueueLock)
-            IOLockLock(txQueueLock);
+        // No data slot can be submitted without txQueueLock. If the lock
+        // allocation failed, do not mutate completion accounting or slot
+        // ownership without the serialization used by submit/teardown.
+        if (!txQueueLock)
+            return;
+        IOLockLock(txQueueLock);
         // At most kDataTxSlots data descriptors can be outstanding locally.
         // Reject impossible firmware counts before walking the ID array; this
         // also bounds work on a malformed completion indication.
@@ -13755,6 +13759,20 @@ releaseAll()
         IODelete(httRxIds, UInt16, Ath10k::kHTTRingEntries);
         httRxIds = nullptr;
     }
+    // releaseAll() is reached only after detach has stopped host workers and
+    // quiesced a target that may own DMA. Release every TX allocation here as
+    // well; the per-slot data buffers are lazy allocations and otherwise leak
+    // across detach/reattach cycles.
+    txFrameBuffer.release();
+    txFragBuffer.release();
+    txPacketBuffer.release();
+    for (UInt32 i = 0; i < kDataTxSlots; ++i) {
+        dataTxBuffers[i].payload.release();
+        dataTxBuffers[i].fragments.release();
+        dataTxBuffers[i].command.release();
+        dataTxSlots[i] = DataTxSlot{};
+    }
+    dataTxPending = 0;
     httRxPool.release();
     httRxRing.release();
     httRxIndex.release();
