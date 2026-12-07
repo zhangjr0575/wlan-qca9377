@@ -1754,3 +1754,15 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - Code commit: `bb19c730e5f619517b4fd1c239a21f6d842b61c7`.
 - Static source review only. No local compile, host tests, Sequoia build, or
   hardware validation has been run for this change.
+
+### Follow-up: keep TX worker guard through final queue servicing
+
+- A second pass over runTxService() found that the running flag was cleared
+  before its final serviceMgmtQueue()/serviceDataQueue() calls. A concurrent
+  callback could therefore enter a new worker body while the previous callback
+  was still servicing/submitting queues, despite the explicit execution guard.
+- Moved the running-flag clear and rerun snapshot to the true end of the worker.
+  Entries during final queue servicing now set the coalesced rerun flag, and
+  only one worker body can own the complete service interval.
+- Code commit: `6ca7c8c2875f1408f1cc911acae0650fd301c029`.
+- Static review only; local build and runtime validation remain pending.
