@@ -6364,23 +6364,26 @@ scanTick()
     // M1d85（实验）：ASSOC 状态下如果 1 秒内没等到关联响应，就用下一个 IE 变体重发。
     // net80211 的认证/关联只发一次、超时约 5 s 就退回扫描；这里补一次重发，
     // 既能让"变体扫描"在开机后一轮内跑完，也顺便验证"帧丢失"的可能性。
-    if (joinAssocVariants && !mgmtRetryPending && ic.ic_state == IEEE80211_S_ASSOC &&
+    if (joinAssocVariants && ic.ic_state == IEEE80211_S_ASSOC &&
         assocOriginalLength >= 28 &&
         assocOriginalLength <= sizeof(assocOriginalBuffer) &&
         assocTxCount > 0 && assocTxCount < 6 &&
         scanTickCount > assocLastTxTick &&
         wmiTxBuffer.allocated() && txFrameBuffer.allocated() &&
         txQueueLock && IOLockTryLock(txQueueLock)) {
-        auto *w = static_cast<UInt8 *>(txFrameBuffer.virtualAddress());
-        bcopy(assocOriginalBuffer, w, assocOriginalLength);
-        const UInt32 variant = assocTxCount % 3;
-        const UInt32 len = ath10kApplyAssocVariant(w, assocOriginalLength, variant);
-        assocVariantSent = variant;
-        assocLastTxTick = scanTickCount;
-        ++assocTxCount;
-        IOLog("Ath10kHal: 关联帧变体重发 #%u variant=%u len=%u\n",
-              assocTxCount, variant, len);
-        submitMgmtFrame(static_cast<const UInt8 *>(w), len);
+        if (!mgmtRetryPending) {
+            auto *w = static_cast<UInt8 *>(txFrameBuffer.virtualAddress());
+            bcopy(assocOriginalBuffer, w, assocOriginalLength);
+            const UInt32 variant = assocTxCount % 3;
+            const UInt32 len = ath10kApplyAssocVariant(w, assocOriginalLength, variant);
+            assocVariantSent = variant;
+            assocLastTxTick = scanTickCount;
+            ++assocTxCount;
+            IOLog("Ath10kHal: 关联帧变体重发 #%u variant=%u len=%u\n",
+                  assocTxCount, variant, len);
+            submitMgmtFrame(static_cast<const UInt8 *>(w), len);
+    
+        }
         if (txQueueLock)
             IOLockUnlock(txQueueLock);
     }
@@ -12621,7 +12624,7 @@ runTxService()
     }
 
     // M1d95：关联响应丢失时的定向重发（scanTick 只置位，这里在 txCall 上发送）。
-    if (assocRetryWanted && !mgmtRetryPending && !managementTxOwned() && assocRetryEnabled && !joinAssocVariants &&
+    if (assocRetryWanted && !managementTxOwned() && assocRetryEnabled && !joinAssocVariants &&
         ic.ic_state == IEEE80211_S_ASSOC && !assocRespSeen &&
         assocOriginalLength >= 28 &&
         assocOriginalLength <= sizeof(assocOriginalBuffer) &&
@@ -12631,7 +12634,7 @@ runTxService()
         } else {
             // The outer predicate is only a hint; another TX entry may have
             // acquired the lock and submitted a frame before this worker did.
-            if (httTxOwned) {
+            if (httTxOwned || mgmtRetryPending) {
                 scheduleTxService();
             } else {
                 assocRetryWanted = false;
