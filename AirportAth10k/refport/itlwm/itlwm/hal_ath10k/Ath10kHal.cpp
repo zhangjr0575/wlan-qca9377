@@ -11025,6 +11025,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
         httEndpoint, mgmtTxSeq++, txId, false, dataTid, secured);
     if (!bytes) {
         ++dataTxFailed;
+        deferFrame();
         return false;
     }
     if (!buffers.payload.syncForDevice() || !buffers.fragments.syncForDevice() ||
