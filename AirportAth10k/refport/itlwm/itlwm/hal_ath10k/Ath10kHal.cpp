@@ -10565,6 +10565,12 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
         joinStatus = "connection-cleanup-active";
         return false;
     }
+    const bool retryBufferIsSource = frame == mgmtRetryBuffer;
+    if (mgmtRetryPending && !retryBufferIsSource) {
+        ++mgmtTxDeferred;
+        joinStatus = "mgmt-retry-pending";
+        return false;
+    }
     if (httTxOwned) {
         ++mgmtTxDeferred;
         joinStatus = "mgmt-tx-busy";
@@ -10586,7 +10592,6 @@ submitMgmtFrameOnce(const UInt8 *frame, UInt32 length, bool internal)
     // An asynchronous retry submits directly from mgmtRetryBuffer. Preserve
     // that source copy until CE4 accepts the retry; a failed attempt must not
     // erase the only frame image that can be retried later.
-    const bool retryBufferIsSource = frame == mgmtRetryBuffer;
     if (!internal || !retryBufferIsSource)
         mgmtRetryLength = 0;
     if (!internal)
@@ -10744,8 +10749,8 @@ submitMgmtFrame(const UInt8 *frame, UInt32 length)
     // If every attempt failed before an uncertain doorbell handoff, preserve
     // the frame in the same bounded asynchronous retry path used for failed
     // HTT completions. Never replay while httTxOwned is still true.
-    if (!shuttingDown && !httTxOwned && frame && length &&
-        length <= sizeof(mgmtRetryBuffer)) {
+    if (!shuttingDown && !httTxOwned && !mgmtRetryPending &&
+        frame && length && length <= sizeof(mgmtRetryBuffer)) {
         bcopy(frame, mgmtRetryBuffer, length);
         mgmtRetryLength = length;
         mgmtRetryCount = 0;
