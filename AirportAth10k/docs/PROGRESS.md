@@ -1612,3 +1612,23 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - Source review only: no local compile, host tests, Sequoia build, or hardware
   validation has been run for this change. The retry path remains bounded and
   must be covered by the next host-test/build milestone.
+
+
+## 2026-12-07 management TX deterministic-submit retry preservation
+
+- Continued the same dequeue-to-submit audit for `ic_mgtq`. The management
+  caller releases the dequeued mbuf and its node reference after the bounded
+  synchronous submit attempts. If all attempts failed before CE4 doorbell
+  ownership became uncertain, the original management frame otherwise had no
+  remaining retry image.
+- After the three immediate attempts, the submit wrapper now copies a
+  deterministically rejected frame into the existing bounded
+  `mgmtRetryBuffer`, marks the asynchronous retry pending, and schedules the
+  existing delayed TX worker. This uses the same retry budget and completion
+  handling already used for management completion failures.
+- The guard explicitly requires `!httTxOwned`; uncertain doorbell outcomes
+  remain pinned and are never replayed. A frame is not cached when shutting
+  down or when it cannot fit the retry buffer.
+- Code commit: `2338d0970f9d3a54c568a2f5efcf8be06f2cda37`.
+- Source review only; no local build, host tests, Sequoia build, or hardware
+  validation has been run.
