@@ -10433,11 +10433,36 @@ scheduleTxService(UInt32 delayMs)
     // 立即重入会形成 serviceXxxQueue → 忙 → schedule → runTxService →
     // serviceXxxQueue 的自旋（真机 M1d68 记到 17646 次），把 CPU 打满还
     // 拖慢了真正的补泵。thread_call 自身会合并重复的 enter。
-    if (!txCall)
+    // Serialize scheduling against detach/releaseAll. A producer must not
+    // race thread_call_cancel_wait/free with a stale txCall pointer.
+    if (!stateQueueLock)
         return;
-    uint64_t deadline = 0;
-    clock_interval_to_deadline(delayMs, kMillisecondScale, &deadline);
-    thread_call_enter_delayed(txCall, deadline);
+    IOSimpleLockLock(stateQueueLock);
+    if (!shuttingDown && txCall) {
+        uint64_t deadline = 0;
+        clock_interval_to_deadline(delayMs, kMillisecondScale, &deadline);
+        thread_call_enter_delayed(txCall, deadline);
+    }
+    IOSimpleLockUnlock(stateQueueLock);
+}
+
+void Ath10kHal::
+cancelTxService()
+{
+    thread_call_t call = nullptr;
+    if (stateQueueLock) {
+        IOSimpleLockLock(stateQueueLock);
+        call = txCall;
+        txCall = nullptr;
+        IOSimpleLockUnlock(stateQueueLock);
+    } else {
+        call = txCall;
+        txCall = nullptr;
+    }
+    if (call) {
+        thread_call_cancel_wait(call);
+        thread_call_free(call);
+    }
 }
 
 void Ath10kHal::
@@ -12579,10 +12604,8 @@ serviceTxWatchdog()
         IOLog("Ath10kHal: 数据 TX 超过 5 s 无完成事件，保留 DMA 槽（pending=%d）\n",
               dataTxPending);
     }
-    if (httTxOwned && ath10kElapsedMs(httTxStartAbs) >= 400) {
-        if (txCall)
-            thread_call_enter(txCall);
-    }
+    if (httTxOwned && ath10kElapsedMs(httTxStartAbs) >= 400)
+        scheduleTxService();
 }
 
 void Ath10kHal::
@@ -13598,11 +13621,7 @@ detach(IOPCIDevice *device)
 
     // net80211 ifdetach() 可能释放/改写 ic 状态；先停止仍可能读取 ic、
     // WMI 或 CE/DMA 的 TX 与连接 worker，再进入协议栈拆除。
-    if (txCall) {
-        thread_call_cancel_wait(txCall);
-        thread_call_free(txCall);
-        txCall = nullptr;
-    }
+    cancelTxService();
     cancelJoinWork();
 
     // 拆除前恢复 host PCIe ASPM 设置；target 若持有 DMA ring，随后保持在全局复位中。
@@ -13683,11 +13702,7 @@ free()
 void Ath10kHal::
 releaseAll()
 {
-    if (txCall) {
-        thread_call_cancel_wait(txCall);
-        thread_call_free(txCall);
-        txCall = nullptr;
-    }
+    cancelTxService();
     // 必须等 worker 真正退出再释放锁/缓冲，否则它会踩到已释放的内存
     cancelJoinWork();
     if (joinLock) {
