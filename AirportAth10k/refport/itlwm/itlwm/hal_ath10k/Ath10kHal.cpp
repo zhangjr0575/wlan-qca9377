@@ -10935,6 +10935,27 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     if (!joinEnabled || !httEndpoint || httEndpoint == 0xff || !frame ||
         length < 14 || length > kMgmtTxBufferBytes)
         return false;
+
+    // serviceDataQueueLocked() has already dequeued this Ethernet frame (or
+    // removed it from dataSkip). A deterministic pre-doorbell failure must
+    // not silently lose it. Requeue a bounded copy for the next TX service.
+    // Once ce4Submit() reports an uncertain doorbell outcome, however, the
+    // firmware may own the command and the frame must NOT be replayed.
+    auto deferFrame = [this, frame, length]() {
+        if (length <= sizeof(dataSkipData[0]) && dataSkipCount < kDataSkipMax) {
+            const UInt32 idx = dataSkipTail;
+            bcopy(frame, dataSkipData[idx], length);
+            dataSkipLength[idx] = length;
+            dataSkipTail = (idx + 1) % kDataSkipMax;
+            ++dataSkipCount;
+            ++dataTxDeferred;
+            scheduleTxService(50);
+        } else {
+            ++dataSkipDrops;
+            ++dataTxDropped;
+            joinStatus = "data-tx-defer-queue-full";
+        }
+    };
     if (connectionCleanupActive || connectionCleanupBlocked) {
         ++dataTxDeferred;
         joinStatus = "connection-cleanup-active";
@@ -10943,6 +10964,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     if (!ensureTargetAwake("data-tx")) {
         ++dataTxFailed;
         joinStatus = "data-tx-target-asleep";
+        deferFrame();
         return false;
     }
 
@@ -10965,6 +10987,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
                                    Ath10k::kCEDescriptorRingAlign, nullptr))) {
         ++dataTxFailed;
         joinStatus = "data-tx-allocation";
+        deferFrame();
         return false;
     }
     if (!Ath10k::dmaSpan32(buffers.payload.dmaAddress(), kMgmtTxBufferBytes) ||
@@ -10972,6 +10995,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
         !Ath10k::dmaSpan32(buffers.command.dmaAddress(), kMgmtTxCommandBytes)) {
         ++dataTxFailed;
         joinStatus = "data-tx-dma-span";
+        deferFrame();
         return false;
     }
 
@@ -10984,6 +11008,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     const UInt16 txId = allocateTxIdLocked();
     if (txId == 0xffffu) {
         ++dataTxFailed;
+        deferFrame();
         return false;
     }
     const bool secured = portAuthorized && keyPairInstalled > 0;
@@ -11005,6 +11030,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
         !buffers.command.syncForDevice()) {
         ++dataTxFailed;
         joinStatus = "data-tx-sync";
+        deferFrame();
         return false;
     }
 
@@ -11028,6 +11054,8 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
         }
         ++dataTxFailed;
         joinStatus = reason ? reason : "data-tx-submit";
+        if (!uncertain)
+            deferFrame();
         return false;
     }
     slot.ceNext = static_cast<UInt16>(httTxNext);
