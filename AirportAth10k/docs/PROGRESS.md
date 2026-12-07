@@ -1685,3 +1685,30 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   `29e532d505bad2efd095f1e4afe6e64abdb3e24b`.
 - Source review only: no local compile, host tests, Sequoia build, or hardware
   validation has been run for these changes.
+
+
+## 2026-12-07 TX worker scheduling vs teardown serialization
+
+- Audited every `txCall` access in the production HAL. Previously
+  `scheduleTxService()` read and entered the raw `txCall` pointer without
+  synchronization, while detach/releaseAll could concurrently
+  `cancel_wait`, free, and null that handle. The TX watchdog also entered the
+  handle directly, bypassing the scheduler.
+- Scheduling now takes `stateQueueLock`, checks `shuttingDown`, and enters
+  the delayed call only while the handle is protected by that lock. The
+  watchdog routes through the same scheduler; no direct `thread_call_enter`
+  of `txCall` remains.
+- Added `cancelTxService()`: it removes/nulls the handle under
+  `stateQueueLock`, then performs `thread_call_cancel_wait/free` outside the
+  spin lock. Both detach and `releaseAll()` use this helper. This closes the
+  stale-handle scheduling/free race without waiting while holding the lock
+  needed by producers.
+- Lock-order review of all scheduler call sites found them outside
+  `stateQueueLock`; several intentionally call the scheduler while holding
+  `txQueueLock`. Teardown does not hold `stateQueueLock` while waiting for
+  the worker, so this change does not introduce a reverse lock-order wait.
+- Code commits:
+  `4a3e5912c1d87805ac3adc9405abf352c2589eaa`,
+  `b8e48c2945d9a14fe2f7d92feb328fb18865d626`.
+- Static source review only; no local compile, host tests, Sequoia build, or
+  hardware validation has been run for this change.
