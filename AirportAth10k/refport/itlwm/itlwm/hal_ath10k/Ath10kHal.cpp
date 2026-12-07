@@ -10942,13 +10942,13 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     // Once ce4Submit() reports an uncertain doorbell outcome, however, the
     // firmware may own the command and the frame must NOT be replayed.
     auto deferFrame = [this, frame, length]() {
+        ++dataTxDeferred;
         if (length <= sizeof(dataSkipData[0]) && dataSkipCount < kDataSkipMax) {
             const UInt32 idx = dataSkipTail;
             bcopy(frame, dataSkipData[idx], length);
             dataSkipLength[idx] = length;
             dataSkipTail = (idx + 1) % kDataSkipMax;
             ++dataSkipCount;
-            ++dataTxDeferred;
             scheduleTxService(50);
         } else {
             ++dataSkipDrops;
@@ -10957,7 +10957,6 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
         }
     };
     if (connectionCleanupActive || connectionCleanupBlocked) {
-        ++dataTxDeferred;
         joinStatus = "connection-cleanup-active";
         deferFrame();
         return false;
