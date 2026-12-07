@@ -304,7 +304,7 @@ private:
     // M1-d3：数据面发送（EAPOL / 普通以太网帧走 HTT TX）
     void serviceDataQueue();
     void serviceDataQueueLocked();
-    bool submitDataFrame(const UInt8 *frame, UInt32 length);
+    bool submitDataFrame(const UInt8 *frame, UInt32 length, UInt32 retryCount = 0);
     // Caller must hold txQueueLock; IDs are shared by management and data TX.
     UInt16 allocateTxIdLocked();
     // M1-d3：数据面接收（HTT RX 环）
@@ -1100,7 +1100,9 @@ public:
     // 后面；AP 等不到 msg2 会重发 msg1 并更换 ANonce，导致 msg3 对不上。
     // 这里最多旁路 8 个普通帧，先发 EAPOL，再按原顺序补发旁路帧。
     static constexpr UInt32 kDataSkipMax = 16;
+    static constexpr UInt32 kDataTxMaxSubmitRetries = 2;
     UInt32 dataSkipLength[kDataSkipMax];
+    UInt8  dataSkipRetries[kDataSkipMax];
     UInt8  dataSkipData[kDataSkipMax][2048];
     UInt32 dataSkipHead;
     UInt32 dataSkipTail;
