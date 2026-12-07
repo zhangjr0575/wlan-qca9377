@@ -1111,6 +1111,7 @@ public:
     UInt32 eapolPrioritySends;
     UInt32 dataTxHeldForHandshake;
     void   scheduleTxService(UInt32 delayMs = 2);
+    void   cancelTxService();
     UInt32 wmmSends;                        // 已下发的 WMM 参数命令数
     // M1d59：关联请求里的 RSN IE（用于和 AP 的对比）
     UInt8  assocRsn[64];
