@@ -1607,7 +1607,8 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - Code commits:
   `827e4bc37a4e6f983638726c79ed777c0d5dc906`,
   `c0534061c39d39e0ff2deb324cb7d6e29d730551`,
-  `80471871f0cdf14057da7db5311f1b76677495fc`.
+  `80471871f0cdf14057da7db5311f1b76677495fc`,
+  `8e3e961457c1df79a1f2342680a5172c9c1305cd`.
 - Source review only: no local compile, host tests, Sequoia build, or hardware
   validation has been run for this change. The retry path remains bounded and
   must be covered by the next host-test/build milestone.
