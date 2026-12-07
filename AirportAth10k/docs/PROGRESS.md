@@ -1635,3 +1635,26 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
 - Code commit: `2338d0970f9d3a54c568a2f5efcf8be06f2cda37`.
 - Source review only; no local build, host tests, Sequoia build, or hardware
   validation has been run.
+
+
+## 2026-12-07 management retry-buffer serialization
+
+- Follow-up review found two association retry paths that bypassed
+  `serviceMgmtQueueLocked()`: the scan-tick association-IE variant sender and
+  the TX-worker association-timeout sender. Either could attempt a newer
+  management frame while `mgmtRetryPending` owned the only retry image, and
+  `submitMgmtFrameOnce()` previously cleared that pending flag on entry.
+- Both association retry paths now defer while a management retry is pending.
+  The shared submit boundary also rejects a non-retry source while the retry
+  image is pending, and the synchronous wrapper will not overwrite an already
+  pending retry image after a rejected attempt.
+- The pending-state checks are performed while holding `txQueueLock`; an
+  initial unlocked worker predicate is only a scheduling hint and no longer
+  reads `mgmtRetryPending`. This keeps the retry-buffer ownership decision
+  serialized with management TX submission.
+- Code commits:
+  `555b3fcdab31b7ca3de59fbbd42a3d456b7bd82e`,
+  `3f609565ffa279737900d3de469fef47879a13b7`,
+  `b9bc354a7921e311cca17807b147da0d552c1393`.
+- Source review only; no local build, host tests, Sequoia build, or hardware
+  validation has been run.
