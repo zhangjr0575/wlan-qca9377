@@ -10739,6 +10739,21 @@ submitMgmtFrame(const UInt8 *frame, UInt32 length)
               joinStatus ? joinStatus : "?", attempt);
         IOSleep(2);
     }
+
+    // The management mbuf was already removed from ic_mgtq by the caller.
+    // If every attempt failed before an uncertain doorbell handoff, preserve
+    // the frame in the same bounded asynchronous retry path used for failed
+    // HTT completions. Never replay while httTxOwned is still true.
+    if (!shuttingDown && !httTxOwned && frame && length &&
+        length <= sizeof(mgmtRetryBuffer)) {
+        bcopy(frame, mgmtRetryBuffer, length);
+        mgmtRetryLength = length;
+        mgmtRetryCount = 0;
+        mgmtRetryPending = true;
+        mgmtRetryDueAbs = mach_absolute_time() + 250ULL * 1000000ULL;
+        scheduleTxService(250);
+        joinStatus = "mgmt-tx-pre-submit-retry";
+    }
     return false;
 }
 
