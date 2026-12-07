@@ -10959,6 +10959,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     if (connectionCleanupActive || connectionCleanupBlocked) {
         ++dataTxDeferred;
         joinStatus = "connection-cleanup-active";
+        deferFrame();
         return false;
     }
     if (!ensureTargetAwake("data-tx")) {
@@ -10973,6 +10974,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
         ++slotIndex;
     if (slotIndex == kDataTxSlots) {
         ++dataTxSlotDrops;
+        deferFrame();
         return false;
     }
 
