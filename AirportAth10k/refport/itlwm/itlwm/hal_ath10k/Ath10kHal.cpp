@@ -10849,6 +10849,22 @@ serviceDataQueueLocked()
         (ic.ic_flags & IEEE80211_F_RSNON) && keyPairInstalled == 0;
     const bool holdNormalData = secureHandshake || joinSequenceActive;
     if (holdNormalData) {
+        // A previously deferred EAPOL frame is kept at the head of dataSkip.
+        // Retry it before scanning if_snd; ordinary staged data remains held.
+        if (dataSkipCount) {
+            const UInt32 idx = dataSkipHead;
+            const UInt32 length = dataSkipLength[idx];
+            const UInt8 *staged = dataSkipData[idx];
+            if (length >= 14 && staged[12] == 0x88 && staged[13] == 0x8e) {
+                bcopy(staged, txFrameBuffer.virtualAddress(), length);
+                dataSkipHead = (dataSkipHead + 1) % kDataSkipMax;
+                --dataSkipCount;
+                ++eapolPrioritySends;
+                submitDataFrame(static_cast<const UInt8 *>(txFrameBuffer.virtualAddress()),
+                                length);
+                return;
+            }
+        }
         mbuf_t eapol = nullptr;
         mbuf_t scanned[kDataSkipMax];
         UInt32 scannedCount = 0;
@@ -10959,10 +10975,18 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     auto deferFrame = [this, frame, length]() {
         ++dataTxDeferred;
         if (length <= sizeof(dataSkipData[0]) && dataSkipCount < kDataSkipMax) {
-            const UInt32 idx = dataSkipTail;
+            const bool eapol = length >= 14 && frame[12] == 0x88 && frame[13] == 0x8e;
+            UInt32 idx = dataSkipTail;
+            if (eapol) {
+                // EAPOL must bypass ordinary frames held during the RSN
+                // handshake. Put a failed EAPOL retry at the head.
+                dataSkipHead = (dataSkipHead + kDataSkipMax - 1) % kDataSkipMax;
+                idx = dataSkipHead;
+            }
             bcopy(frame, dataSkipData[idx], length);
             dataSkipLength[idx] = length;
-            dataSkipTail = (idx + 1) % kDataSkipMax;
+            if (!eapol)
+                dataSkipTail = (idx + 1) % kDataSkipMax;
             ++dataSkipCount;
             scheduleTxService(50);
         } else {
