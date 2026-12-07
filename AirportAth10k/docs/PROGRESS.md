@@ -1582,3 +1582,32 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   slot。管理帧与数据帧共用 TX ID 分配器，仍只在完成事件确认后允许复用。
 - 修改文件：`refport/itlwm/itlwm/hal_ath10k/Ath10kHal.cpp`。
   本轮未改变 DMA 回收策略；未执行本机编译、单测或硬件验证。
+
+
+## 2026-12-07 data TX deterministic-submit retry preservation
+
+- Audited the data TX handoff from `if_snd` / the bounded EAPOL-priority
+  staging queue into `submitDataFrame()`. The caller removed the packet from
+  its source queue and freed the mbuf before submission. Several deterministic
+  failures before the CE4 doorbell (target-awake check, buffer allocation or
+  DMA-span validation, TX-ID exhaustion, DMA sync, and a CE4 busy/preflight
+  rejection) returned false without preserving the Ethernet frame.
+- Added a bounded retry handoff into the existing `dataSkip` staging ring for
+  those deterministic failures, and schedule another TX service pass. The
+  handoff also covers a transient connection-cleanup gate or a temporarily
+  unavailable data slot.
+- Kept the important ownership distinction: once `ce4Submit()` marks the
+  doorbell outcome uncertain, the frame is not replayed because firmware may
+  already have observed the command; its TX slot and DMA buffers remain pinned
+  for the matching completion or a confirmed target reset. Invalid input and
+  retry-ring overflow remain explicit drops with counters.
+- The staging ring is mutated only from the existing `txQueueLock`-serialized
+  submission path. This change does not alter CE4 descriptor ownership or
+  completion matching.
+- Code commits:
+  `827e4bc37a4e6f983638726c79ed777c0d5dc906`,
+  `c0534061c39d39e0ff2deb324cb7d6e29d730551`,
+  `80471871f0cdf14057da7db5311f1b76677495fc`.
+- Source review only: no local compile, host tests, Sequoia build, or hardware
+  validation has been run for this change. The retry path remains bounded and
+  must be covered by the next host-test/build milestone.
