@@ -12619,13 +12619,34 @@ txServiceEntry(thread_call_param_t p0, thread_call_param_t)
 void Ath10kHal::
 runTxService()
 {
-    if (txWorkRunning || shuttingDown)
+    // THREAD_CALL_OPTIONS_ONCE coalesces entries, but keep the running guard
+    // explicit and synchronized: an overlapping callback records one rerun
+    // instead of racing the worker's shared state or silently losing a wakeup.
+    if (!stateQueueLock)
         return;
-    if (!txQueueLock) {
-        joinStatus = "tx-queue-lock-unavailable";
+    IOSimpleLockLock(stateQueueLock);
+    if (shuttingDown) {
+        IOSimpleLockUnlock(stateQueueLock);
+        return;
+    }
+    if (txWorkRunning) {
+        txWorkRerunPending = true;
+        IOSimpleLockUnlock(stateQueueLock);
         return;
     }
     txWorkRunning = true;
+    IOSimpleLockUnlock(stateQueueLock);
+    if (!txQueueLock) {
+        joinStatus = "tx-queue-lock-unavailable";
+        IOSimpleLockLock(stateQueueLock);
+        txWorkRunning = false;
+        const bool rerun = txWorkRerunPending && !shuttingDown;
+        txWorkRerunPending = false;
+        IOSimpleLockUnlock(stateQueueLock);
+        if (rerun)
+            scheduleTxService();
+        return;
+    }
     ++txServiceRuns;
 
     // Read management ownership under the same lock used by completion and
@@ -12761,10 +12782,14 @@ runTxService()
     }
 
 txServiceDone:
+    IOSimpleLockLock(stateQueueLock);
     txWorkRunning = false;
+    const bool rerunTxWorker = txWorkRerunPending && !shuttingDown;
+    txWorkRerunPending = false;
+    IOSimpleLockUnlock(stateQueueLock);
     // A timed-out management frame remains DMA-owned. Keep polling for its
-    // completion at a bounded interval, but do not reschedule TX queues or
-    // allow any new submission while the shared management buffers are pinned.
+    // completion/watchdog path instead of rescheduling TX queues or allowing
+    // any new submission while the shared management buffers are pinned.
     if (managementStall) {
         if (!shuttingDown)
             scheduleTxService(1000);
@@ -12772,6 +12797,8 @@ txServiceDone:
         serviceMgmtQueue();
         serviceDataQueue();
     }
+    if (rerunTxWorker)
+        scheduleTxService();
 }
 
 void Ath10kHal::
@@ -13046,6 +13073,8 @@ attach(IOPCIDevice *device)
     joinWorkRunning = false;
     joinWorkRerunPending = false;
     joinWorkRuns = 0;
+    txWorkRunning = false;
+    txWorkRerunPending = false;
     joinCompleteSkips = 0;
     joinStateDrops = 0;
     // Preallocate the single ONCE join worker before attach publishes the
