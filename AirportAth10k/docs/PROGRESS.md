@@ -1712,3 +1712,23 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   `b8e48c2945d9a14fe2f7d92feb328fb18865d626`.
 - Static source review only; no local compile, host tests, Sequoia build, or
   hardware validation has been run for this change.
+
+
+### Follow-up: explicit TX worker execution serialization
+
+- Extended the teardown review to the worker's own running guard. The previous
+  `txWorkRunning` check/set/clear was not protected by a lock, so it was not
+  a reliable concurrency guard if a second invocation overlapped the first.
+- `txWorkRunning` and the new `txWorkRerunPending` are now protected by
+  `stateQueueLock`. An overlapping entry coalesces into one rerun; worker exit
+  clears the running flag and schedules that rerun after releasing the spin
+  lock. The missing-`txQueueLock` exit path also clears the running flag and
+  preserves a pending rerun.
+- Attach initializes both fields. The scheduler/cancellation lock remains
+  separate from the sleep-capable TX queue lock; no spin lock is held while
+  pumping CE events, submitting frames, servicing queues, or waiting for a
+  thread call.
+- Follow-up code commits:
+  `ed1a2d95e113cde0078de993685926f4ffa9f8a7`,
+  `8f8bc464dc0b8437bd9dbe92a15cdb79ad6cbe77`.
+- Static review only; compilation and runtime validation remain pending.
