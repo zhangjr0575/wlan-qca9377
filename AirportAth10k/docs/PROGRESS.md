@@ -1601,14 +1601,17 @@ sudo sh scripts/deploy-efi.sh --disk disk0s1 --allow-internal \
   already have observed the command; its TX slot and DMA buffers remain pinned
   for the matching completion or a confirmed target reset. Invalid input and
   retry-ring overflow remain explicit drops with counters.
-- The staging ring is mutated only from the existing `txQueueLock`-serialized
-  submission path. This change does not alter CE4 descriptor ownership or
-  completion matching.
+- Deferred EAPOL frames are inserted at the staging-ring head and explicitly
+  retried ahead of ordinary data held during the RSN handshake; ordinary
+  deferred frames retain tail ordering. The staging ring is mutated only from
+  the existing `txQueueLock`-serialized submission path. This change does not
+  alter CE4 descriptor ownership or completion matching.
 - Code commits:
   `827e4bc37a4e6f983638726c79ed777c0d5dc906`,
   `c0534061c39d39e0ff2deb324cb7d6e29d730551`,
   `80471871f0cdf14057da7db5311f1b76677495fc`,
-  `8e3e961457c1df79a1f2342680a5172c9c1305cd`.
+  `8e3e961457c1df79a1f2342680a5172c9c1305cd`,
+  `7e46ccef62fec827e42640ab2f50226abb26d55d`.
 - Source review only: no local compile, host tests, Sequoia build, or hardware
   validation has been run for this change. The retry path remains bounded and
   must be covered by the next host-test/build milestone.
