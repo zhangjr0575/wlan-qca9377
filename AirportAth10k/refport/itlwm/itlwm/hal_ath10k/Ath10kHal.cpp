@@ -10843,6 +10843,7 @@ serviceDataQueueLocked()
             return;
         }
         dataSkipLength[dataSkipTail] = length;
+        dataSkipRetries[dataSkipTail] = 0;
         dataSkipTail = (dataSkipTail + 1) % kDataSkipMax;
         ++dataSkipCount;
         mbuf_freem(m);
@@ -10862,6 +10863,7 @@ serviceDataQueueLocked()
         if (dataSkipCount) {
             const UInt32 idx = dataSkipHead;
             const UInt32 length = dataSkipLength[idx];
+            const UInt32 retryCount = dataSkipRetries[idx];
             const UInt8 *staged = dataSkipData[idx];
             if (length >= 14 && staged[12] == 0x88 && staged[13] == 0x8e) {
                 bcopy(staged, txFrameBuffer.virtualAddress(), length);
@@ -10869,7 +10871,7 @@ serviceDataQueueLocked()
                 --dataSkipCount;
                 ++eapolPrioritySends;
                 submitDataFrame(static_cast<const UInt8 *>(txFrameBuffer.virtualAddress()),
-                                length);
+                                length, retryCount);
                 return;
             }
         }
@@ -10903,11 +10905,12 @@ serviceDataQueueLocked()
     if (dataSkipCount) {
         const UInt32 idx = dataSkipHead;
         const UInt32 length = dataSkipLength[idx];
+        const UInt32 retryCount = dataSkipRetries[idx];
         bcopy(dataSkipData[idx], txFrameBuffer.virtualAddress(), length);
         dataSkipHead = (dataSkipHead + 1) % kDataSkipMax;
         --dataSkipCount;
         submitDataFrame(static_cast<const UInt8 *>(txFrameBuffer.virtualAddress()),
-                        length);
+                        length, retryCount);
         return;
     }
 
@@ -10969,7 +10972,7 @@ allocateTxIdLocked()
 }
 
 bool Ath10kHal::
-submitDataFrame(const UInt8 *frame, UInt32 length)
+submitDataFrame(const UInt8 *frame, UInt32 length, UInt32 retryCount)
 {
     if (!joinEnabled || !httEndpoint || httEndpoint == 0xff || !frame ||
         length < 14 || length > kMgmtTxBufferBytes)
@@ -10980,7 +10983,12 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
     // not silently lose it. Requeue a bounded copy for the next TX service.
     // Once ce4Submit() reports an uncertain doorbell outcome, however, the
     // firmware may own the command and the frame must NOT be replayed.
-    auto deferFrame = [this, frame, length]() {
+    auto deferFrame = [this, frame, length, retryCount]() {
+        if (retryCount >= kDataTxMaxSubmitRetries) {
+            ++dataTxDropped;
+            joinStatus = "data-tx-retry-limit";
+            return;
+        }
         ++dataTxDeferred;
         if (length <= sizeof(dataSkipData[0]) && dataSkipCount < kDataSkipMax) {
             const bool eapol = length >= 14 && frame[12] == 0x88 && frame[13] == 0x8e;
@@ -10993,6 +11001,7 @@ submitDataFrame(const UInt8 *frame, UInt32 length)
             }
             bcopy(frame, dataSkipData[idx], length);
             dataSkipLength[idx] = length;
+            dataSkipRetries[idx] = static_cast<UInt8>(retryCount + 1);
             if (!eapol)
                 dataSkipTail = (idx + 1) % kDataSkipMax;
             ++dataSkipCount;
